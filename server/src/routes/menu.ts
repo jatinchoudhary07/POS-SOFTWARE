@@ -23,8 +23,8 @@ export function menuRouter(menu: MenuService): Router {
   });
 
   router.post('/categories', requireRole('SUPERADMIN'), (req, res) => {
-    const { name } = createCategorySchema.parse(req.body);
-    res.status(201).json({ category: menu.createCategory(name) });
+    const { name, noKitchen } = createCategorySchema.parse(req.body);
+    res.status(201).json({ category: menu.createCategory(name, noKitchen) });
   });
 
   router.put('/categories/order', requireRole('SUPERADMIN'), (req, res) => {

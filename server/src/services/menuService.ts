@@ -11,11 +11,15 @@ export interface MenuItemDTO {
   pricePaise: number;
   isAvailable: boolean;
   isVeg: boolean;
+  /** Ready-made (cold drink, cake...): billed, but never shown to the kitchen. Comes from its category. */
+  noKitchen: boolean;
 }
 
 export interface MenuCategoryDTO {
   id: number;
   name: string;
+  /** A ready-made category: its items are billed but never sent to the kitchen. */
+  noKitchen: boolean;
   items: MenuItemDTO[];
 }
 
@@ -35,7 +39,7 @@ export interface ItemChanges {
 
 const isUniqueViolation = (e: unknown) => e instanceof Error && /UNIQUE constraint/i.test(e.message);
 
-const toItemDTO = (i: typeof menuItems.$inferSelect): MenuItemDTO => ({
+const toItemDTO = (i: typeof menuItems.$inferSelect, noKitchen: boolean): MenuItemDTO => ({
   id: i.id,
   categoryId: i.categoryId,
   name: i.name,
@@ -43,6 +47,7 @@ const toItemDTO = (i: typeof menuItems.$inferSelect): MenuItemDTO => ({
   pricePaise: i.pricePaise,
   isAvailable: i.isAvailable,
   isVeg: i.isVeg,
+  noKitchen,
 });
 
 export function createMenuService(db: DB) {
@@ -56,7 +61,7 @@ export function createMenuService(db: DB) {
           items: { orderBy: [asc(menuItems.sortOrder), asc(menuItems.name)] },
         },
       }).sync();
-      return categories.map((c) => ({ id: c.id, name: c.name, items: c.items.map(toItemDTO) }));
+      return categories.map((c) => ({ id: c.id, name: c.name, noKitchen: c.noKitchen, items: c.items.map((i) => toItemDTO(i, c.noKitchen)) }));
     },
 
     /** Every category (hidden ones too) with every item, for the Superadmin menu editor. */
@@ -65,25 +70,25 @@ export function createMenuService(db: DB) {
         orderBy: [asc(menuCategories.sortOrder), asc(menuCategories.name)],
         with: { items: { orderBy: [asc(menuItems.sortOrder), asc(menuItems.name)] } },
       }).sync();
-      return categories.map((c) => ({ id: c.id, name: c.name, isActive: c.isActive, items: c.items.map(toItemDTO) }));
+      return categories.map((c) => ({ id: c.id, name: c.name, noKitchen: c.noKitchen, isActive: c.isActive, items: c.items.map((i) => toItemDTO(i, c.noKitchen)) }));
     },
 
-    createCategory(name: string): ManagedCategoryDTO {
+    createCategory(name: string, noKitchen = false): ManagedCategoryDTO {
       try {
         const max = db.select({ m: sql<number>`coalesce(max(${menuCategories.sortOrder}), 0)` }).from(menuCategories).get()?.m ?? 0;
-        const c = db.insert(menuCategories).values({ name, sortOrder: max + 1 }).returning().get();
-        return { id: c.id, name: c.name, isActive: c.isActive, items: [] };
+        const c = db.insert(menuCategories).values({ name, noKitchen, sortOrder: max + 1 }).returning().get();
+        return { id: c.id, name: c.name, noKitchen: c.noKitchen, isActive: c.isActive, items: [] };
       } catch (e) {
         if (isUniqueViolation(e)) throw new AppError(409, 'DUPLICATE', `There is already a category called “${name}”`);
         throw e;
       }
     },
 
-    updateCategory(id: number, changes: { name?: string; isActive?: boolean }) {
+    updateCategory(id: number, changes: { name?: string; isActive?: boolean; noKitchen?: boolean }) {
       try {
         const c = db.update(menuCategories).set(changes).where(eq(menuCategories.id, id)).returning().get();
         if (!c) throw notFound(`Category ${id} not found`);
-        return { id: c.id, name: c.name, isActive: c.isActive };
+        return { id: c.id, name: c.name, isActive: c.isActive, noKitchen: c.noKitchen };
       } catch (e) {
         if (isUniqueViolation(e)) throw new AppError(409, 'DUPLICATE', `There is already a category called “${changes.name}”`);
         throw e;
@@ -103,7 +108,7 @@ export function createMenuService(db: DB) {
       if (!cat) throw notFound(`Category ${input.categoryId} not found`);
       try {
         const max = db.select({ m: sql<number>`coalesce(max(${menuItems.sortOrder}), 0)` }).from(menuItems).where(eq(menuItems.categoryId, input.categoryId)).get()?.m ?? 0;
-        return toItemDTO(db.insert(menuItems).values({ ...input, sortOrder: max + 1 }).returning().get());
+        return toItemDTO(db.insert(menuItems).values({ ...input, sortOrder: max + 1 }).returning().get(), cat.noKitchen);
       } catch (e) {
         if (isUniqueViolation(e)) throw new AppError(409, 'DUPLICATE', `“${input.name}” already exists in ${cat.name}`);
         throw e;
@@ -114,7 +119,8 @@ export function createMenuService(db: DB) {
       try {
         const updated = db.update(menuItems).set(changes).where(eq(menuItems.id, id)).returning().get();
         if (!updated) throw notFound(`Menu item ${id} not found`);
-        return toItemDTO(updated);
+        const cat = db.select({ n: menuCategories.noKitchen }).from(menuCategories).where(eq(menuCategories.id, updated.categoryId)).get();
+        return toItemDTO(updated, cat?.n ?? false);
       } catch (e) {
         if (isUniqueViolation(e)) throw new AppError(409, 'DUPLICATE', 'That category already has an item with this name');
         if (e instanceof Error && /FOREIGN KEY/i.test(e.message)) throw notFound(`Category ${changes.categoryId} not found`);

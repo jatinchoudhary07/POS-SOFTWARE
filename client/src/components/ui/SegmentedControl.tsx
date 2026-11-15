@@ -6,6 +6,8 @@ export interface Segment<T extends string> {
   value: T;
   label: string;
   icon?: LucideIcon;
+  /** Can't be chosen right now. */
+  disabled?: boolean;
 }
 
 interface Props<T extends string> {
@@ -49,12 +51,14 @@ export function SegmentedControl<T extends string>({ segments, value, onChange, 
             type="button"
             role="radio"
             aria-checked={active}
+            disabled={s.disabled}
             onClick={() => onChange(s.value)}
             className={cx(
               'relative z-10 inline-flex items-center justify-center gap-2 rounded-full px-3 font-semibold transition-colors duration-150',
               pressable,
               size === 'lg' ? 'h-11 text-[15px]' : 'h-8 text-xs sm:text-sm',
               active ? 'text-slate-900 font-bold' : 'text-slate-600 hover:text-slate-900',
+              s.disabled && 'cursor-not-allowed opacity-40 hover:text-slate-600',
             )}
           >
             {Icon && <Icon size={size === 'lg' ? 18 : 15} aria-hidden />}

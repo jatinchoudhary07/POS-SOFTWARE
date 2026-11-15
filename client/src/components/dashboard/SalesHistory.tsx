@@ -49,6 +49,8 @@ export const fromLive = (o: Order): HistoryRow => ({
   totalPaise: o.billTotalPaise ?? o.subtotalPaise,
   itemCount: o.itemCount,
   itemsSummary: o.items.map((i) => `${i.quantity}× ${i.itemName}`).join(', '),
+  discountPaise: o.discountPaise ?? 0,
+  readyMadePaise: o.items.filter((i) => i.noKitchen).reduce((s, i) => s + i.lineTotalPaise, 0),
 });
 
 const matchesFilter = (r: HistoryRow, f: Filter) =>
@@ -139,9 +141,11 @@ export function SalesHistory({
       <div className="rounded-[28px] bg-white/85 p-4 shadow-[0_10px_40px_-12px_rgba(120,80,40,0.18)] ring-1 ring-white backdrop-blur-xl sm:p-5">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-bold tracking-tight text-slate-900">Order history</h2>
-          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600 tabular-nums">
-            {count} {count === 1 ? 'order' : 'orders'}
-          </span>
+          {isSuperadmin && (
+            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600 tabular-nums">
+              {count} {count === 1 ? 'order' : 'orders'}
+            </span>
+          )}
         </div>
 
         <div className="relative mt-3">
@@ -280,6 +284,8 @@ function HistoryItem({ row: r, multiDay, index, onOpen }: { row: HistoryRow; mul
             {formatPaise(r.totalPaise)}
             {!cancelled && <Trend size={14} aria-hidden />}
           </span>
+          {r.discountPaise > 0 && <span className="text-[10px] font-semibold text-rose-500">discount −{formatPaise(r.discountPaise)}</span>}
+          {r.readyMadePaise > 0 && <span className="text-[10px] font-semibold text-slate-400">incl. {formatPaise(r.readyMadePaise)} ready-made</span>}
           <span className={cx('rounded-full px-2 py-0.5 text-[10px] font-bold', badge.cls)}>{badge.label}</span>
         </span>
       </button>

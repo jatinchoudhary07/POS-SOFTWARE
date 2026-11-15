@@ -9,6 +9,8 @@
  */
 export interface SeedCategory {
   name: string;
+  /** Ready-made category: billed, but never sent to the kitchen. */
+  noKitchen?: boolean;
   items: { name: string; description?: string; pricePaise: number; isVeg?: boolean; isAvailable?: boolean }[];
 }
 
@@ -246,6 +248,15 @@ export const seedMenu: SeedCategory[] = [
         pricePaise: rs(359),
       },
     ],
+  },
+  {
+    // Ready-made items: they go on the bill but never to the kitchen.
+    name: 'Ready-made',
+    noKitchen: true,
+    items: single([
+      ['Diet Coke (Can)', 50],
+      ['Coke (Can)', 30],
+    ]),
   },
 ];
 

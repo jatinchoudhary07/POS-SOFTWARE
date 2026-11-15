@@ -32,6 +32,8 @@ export interface OrderItemDTO {
   sentToKitchen: boolean;
   /** a dine-in guest asked for this dish to be packed to take away */
   packed: boolean;
+  /** ready-made item (cold drink, cake...): billed, but never shown to the kitchen */
+  noKitchen: boolean;
 }
 
 export interface OrderDTO {
@@ -52,6 +54,8 @@ export interface OrderDTO {
   paymentMethod: PaymentMethod | null;
   /** Final amount of the bill, once one has been generated (subtotal + tax − discount). */
   billTotalPaise: number | null;
+  /** Discount given on the bill (0 when none). */
+  discountPaise: number;
   subtotalPaise: number;
   itemCount: number;
   createdAt: string;
@@ -99,6 +103,7 @@ function toOrderDTO(o: OrderWithItems, db?: DB): OrderDTO {
     paymentStatus: derivePaymentStatus(orderPayments),
     paymentMethod: paidMethod(orderPayments),
     billTotalPaise: bill?.totalPaise ?? null,
+    discountPaise: bill?.discountPaise ?? 0,
     subtotalPaise: o.subtotalPaise,
     itemCount: o.items.reduce((n, i) => n + i.quantity, 0),
     createdAt: o.createdAt.toISOString(),
@@ -112,9 +117,15 @@ function toOrderDTO(o: OrderWithItems, db?: DB): OrderDTO {
       lineTotalPaise: i.lineTotalPaise,
       sentToKitchen: i.kitchenDone,
       packed: i.packed,
+      noKitchen: i.noKitchen,
     })),
   };
 }
+
+/** The lines the kitchen has to prepare: everything except ready-made items. */
+export const kitchenLines = (o: OrderDTO) => o.items.filter((i) => !i.noKitchen);
+/** An order with nothing to cook (only ready-made items) never reaches the kitchen. */
+export const needsKitchen = (o: OrderDTO) => kitchenLines(o).length > 0;
 
 /**
  * Allowed kitchen workflow moves. COMPLETED is shown to staff as "Served".
@@ -161,10 +172,10 @@ export function toKitchenOrder(o: OrderDTO): KitchenOrderDTO {
     tableNumber: o.tableNumber,
     notes: o.notes,
     status: o.status,
-    itemCount: o.itemCount,
+    itemCount: kitchenLines(o).reduce((n, i) => n + i.quantity, 0),
     createdAt: o.createdAt,
     updatedAt: o.updatedAt,
-    items: o.items.map((i) => ({ id: i.id, itemName: i.itemName, quantity: i.quantity, sent: i.sentToKitchen, packed: i.packed })),
+    items: kitchenLines(o).map((i) => ({ id: i.id, itemName: i.itemName, quantity: i.quantity, sent: i.sentToKitchen, packed: i.packed })),
   };
 }
 
@@ -268,6 +279,7 @@ export function createOrderService(db: DB, events: EventBus, now: () => Date = (
         name: menuItems.name,
         pricePaise: menuItems.pricePaise,
         isAvailable: menuItems.isAvailable,
+        noKitchen: menuCategories.noKitchen,
         categoryActive: menuCategories.isActive,
       })
       .from(menuItems)
@@ -289,7 +301,7 @@ export function createOrderService(db: DB, events: EventBus, now: () => Date = (
 
     return wanted.map(({ menuItemId: id, quantity, packed }) => {
       const item = byId.get(id)!;
-      return { menuItemId: id, itemName: item.name, unitPricePaise: item.pricePaise, quantity, packed, lineTotalPaise: lineTotalPaise(item.pricePaise, quantity) };
+      return { menuItemId: id, itemName: item.name, unitPricePaise: item.pricePaise, quantity, packed, noKitchen: item.noKitchen, lineTotalPaise: lineTotalPaise(item.pricePaise, quantity) };
     });
   }
 
@@ -390,7 +402,7 @@ export function createOrderService(db: DB, events: EventBus, now: () => Date = (
       const order = findById(id)!;
       if (changed) {
         events.emit('order.updated', order);
-        events.emit('order.alert', { kind: 'CANCELLED', order });
+        if (needsKitchen(order)) events.emit('order.alert', { kind: 'CANCELLED', order });
       }
       return order;
     },
@@ -430,14 +442,16 @@ export function createOrderService(db: DB, events: EventBus, now: () => Date = (
         const at = now();
         tx.delete(orderItems).where(eq(orderItems.orderId, id)).run();
         tx.insert(orderItems).values(lines.map((l) => ({ ...l, orderId: id, createdAt: at }))).run();
+        // Nothing to cook: the order is handed over at the counter, so it skips the kitchen entirely.
+        const allReady = lines.every((l) => l.noKitchen);
         tx.update(orders)
-          .set({ subtotalPaise: subtotalPaise(lines), ...(input.notes !== undefined ? { notes: input.notes ?? null } : {}), updatedAt: at })
+          .set({ subtotalPaise: subtotalPaise(lines), ...(allReady ? { status: 'COMPLETED' as const } : {}), ...(input.notes !== undefined ? { notes: input.notes ?? null } : {}), updatedAt: at })
           .where(eq(orders.id, id))
           .run();
       });
       const order = findById(id)!;
       events.emit('order.updated', order);
-      events.emit('order.alert', { kind: 'CHANGED', order });
+      if (needsKitchen(order)) events.emit('order.alert', { kind: 'CHANGED', order });
       return order;
     },
 
@@ -502,7 +516,9 @@ export function createOrderService(db: DB, events: EventBus, now: () => Date = (
         // A table whose unpaid order the kitchen has not started yet gets these items added to it (same stage, so
         // together). If the kitchen has already started it, the new items become their own ticket on the same
         // table and bill, and go through the kitchen on their own.
-        const target = tableId !== null ? findMergeTarget(tx, tableId) : undefined;
+        // An order of only ready-made items (cold drinks, cakes...) never goes to the kitchen: it is created as served.
+        const allReady = lines.every((l) => l.noKitchen);
+        const target = tableId !== null && !allReady ? findMergeTarget(tx, tableId) : undefined;
         if (target) {
           dropOpenBills(tx, target.id);
           for (const line of lines) {
@@ -550,7 +566,7 @@ export function createOrderService(db: DB, events: EventBus, now: () => Date = (
             notes: input.notes ?? null,
             customerName: input.customerName ?? null,
             customerPhone: input.customerPhone ?? null,
-            status: 'NEW',
+            status: allReady ? 'COMPLETED' : 'NEW',
             subtotalPaise: subtotalPaise(lines),
             createdAt,
             updatedAt: createdAt,
@@ -566,7 +582,7 @@ export function createOrderService(db: DB, events: EventBus, now: () => Date = (
 
       const order = findById(orderId)!;
       events.emit(merged ? 'order.updated' : 'order.created', order);
-      events.emit('order.alert', { kind: merged ? 'ITEMS_ADDED' : 'NEW_ORDER', order });
+      if (needsKitchen(order)) events.emit('order.alert', { kind: merged ? 'ITEMS_ADDED' : 'NEW_ORDER', order });
       return { order, duplicate: false, merged };
     },
   };

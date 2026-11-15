@@ -106,9 +106,9 @@ export const reorderSchema = z
   })
   .strict();
 
-export const createCategorySchema = z.object({ name: categoryName }).strict();
+export const createCategorySchema = z.object({ name: categoryName, noKitchen: z.boolean().default(false) }).strict();
 export const updateCategorySchema = z
-  .object({ name: categoryName.optional(), isActive: z.boolean().optional() })
+  .object({ name: categoryName.optional(), isActive: z.boolean().optional(), noKitchen: z.boolean().optional() })
   .strict()
   .refine((o) => Object.keys(o).length > 0, { message: 'Nothing to update' });
 

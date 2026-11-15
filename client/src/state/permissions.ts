@@ -21,7 +21,7 @@ export const ROLE_LABELS: Record<Role, string> = { SUPERADMIN: 'Superadmin', REC
 
 /** UI conveniences that mirror server rules (the server still checks them). */
 export const can = {
-  manageDiscounts: (role: Role) => role === 'SUPERADMIN',
+  manageDiscounts: (role: Role) => role !== 'KITCHEN',
   refundOrResolve: (role: Role) => role === 'SUPERADMIN',
   viewOtherDays: (role: Role) => role === 'SUPERADMIN',
   markServed: (role: Role) => role !== 'KITCHEN',

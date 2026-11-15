@@ -2,7 +2,7 @@ import { Router } from 'express';
 import type { OrderStatus, UserRole } from '../db/schema';
 import { requireRole, requireSession } from '../lib/auth';
 import { AppError } from '../lib/errors';
-import { toKitchenOrder, type OrderService } from '../services/orderService';
+import { needsKitchen, toKitchenOrder, type OrderService } from '../services/orderService';
 import { cancelOrderSchema, createOrderSchema, idParamSchema, listOrdersQuerySchema, replaceOrderItemsSchema, updateOrderStatusSchema } from '../validation';
 
 /** Which status each login may set. The transition itself is still validated by the service. */
@@ -68,7 +68,7 @@ export function ordersRouter(orders: OrderService): Router {
 export function kitchenRouter(orders: OrderService): Router {
   const router = Router();
   router.get('/orders', requireRole('SUPERADMIN', 'KITCHEN'), (_req, res) => {
-    res.json({ orders: orders.list({ statuses: ['NEW', 'PREPARING', 'READY'], limit: 200 }).map(toKitchenOrder) });
+    res.json({ orders: orders.list({ statuses: ['NEW', 'PREPARING', 'READY'], limit: 200 }).filter(needsKitchen).map(toKitchenOrder) });
   });
   return router;
 }

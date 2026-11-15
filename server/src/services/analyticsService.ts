@@ -27,12 +27,22 @@ export interface Bucket {
   totalPaise: number;
 }
 
+/** Ready-made items (cold drinks, cakes...) sold in the period; kept out of the main sales figures. */
+export interface ReadyMadeSales {
+  quantity: number;
+  /** Price of the ready-made items on paid orders (before any bill discount or tax). */
+  revenuePaise: number;
+  items: { name: string; quantity: number; revenuePaise: number }[];
+}
+
 export interface AnalyticsDTO {
   from: string;
   to: string;
   days: number;
   totals: Totals & { avgOrderPaise: number; discountPaise: number; taxPaise: number; itemsSold: number };
-  previous: Totals & { avgOrderPaise: number };
+  previous: Totals & { avgOrderPaise: number; readyMadePaise: number };
+  /** Ready-made sales, shown separately: the item figures below (top / slow / categories / items sold) leave them out. */
+  readyMade: ReadyMadeSales;
   byDay: { date: string; netPaise: number; orders: number }[];
   byHour: Bucket[];
   byWeekday: Bucket[];
@@ -58,6 +68,10 @@ export interface HistoryRowDTO {
   totalPaise: number;
   itemCount: number;
   itemsSummary: string;
+  /** How much of this order is ready-made items (cold drinks, cakes...); 0 when none. */
+  readyMadePaise: number;
+  /** Discount given on this order's bill; 0 when none. */
+  discountPaise: number;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -112,6 +126,22 @@ export function createAnalyticsService(db: DB) {
     };
   }
 
+  /** Ready-made lines on orders that were paid (and not refunded) in the period. */
+  function readyMadeIn(start: Date, end: Date): ReadyMadeSales {
+    const paidIds = salesIn(start, end).filter((s) => s.p.status === 'SUCCEEDED').map((s) => s.o.id);
+    const map = new Map<string, { quantity: number; revenuePaise: number }>();
+    for (const ids of chunks(paidIds)) {
+      for (const it of db.select().from(orderItems).where(and(inArray(orderItems.orderId, ids), eq(orderItems.noKitchen, true))).all()) {
+        const i = map.get(it.itemName) ?? { quantity: 0, revenuePaise: 0 };
+        i.quantity += it.quantity;
+        i.revenuePaise += it.lineTotalPaise;
+        map.set(it.itemName, i);
+      }
+    }
+    const items = [...map].map(([name, v]) => ({ name, ...v })).sort((a, b) => b.revenuePaise - a.revenuePaise);
+    return { quantity: items.reduce((n, i) => n + i.quantity, 0), revenuePaise: items.reduce((n, i) => n + i.revenuePaise, 0), items };
+  }
+
   return {
     analytics(fromKey: string, toKey: string, tzOffsetMinutes?: number): AnalyticsDTO {
       // Hour and weekday of a sale in the viewer's timezone (the server's own clock is used when none is given).
@@ -121,7 +151,9 @@ export function createAnalyticsService(db: DB) {
       })());
       const { start, end, days } = range(fromKey, toKey);
       const current = totals(start, end);
-      const previous = totals(new Date(start.getFullYear(), start.getMonth(), start.getDate() - days), start);
+      const prevStart = new Date(start.getFullYear(), start.getMonth(), start.getDate() - days);
+      const previous = { ...totals(prevStart, start), readyMadePaise: readyMadeIn(prevStart, start).revenuePaise };
+      const readyMade = readyMadeIn(start, end);
 
       const sales = salesIn(start, end);
       const refunds = refundsIn(start, end);
@@ -184,6 +216,7 @@ export function createAnalyticsService(db: DB) {
       let taxPaise = 0;
       for (const ids of chunks(paidIds)) {
         for (const it of db.select().from(orderItems).where(inArray(orderItems.orderId, ids)).all()) {
+          if (it.noKitchen) continue; // reported separately under readyMade
           itemsSold += it.quantity;
           const i = itemMap.get(it.itemName) ?? { quantity: 0, revenuePaise: 0 };
           i.quantity += it.quantity;
@@ -208,6 +241,7 @@ export function createAnalyticsService(db: DB) {
         days,
         totals: { ...current, discountPaise, taxPaise, itemsSold },
         previous,
+        readyMade,
         byDay: [...dayMap].map(([date, v]) => ({ date, ...v })),
         byHour,
         byWeekday,
@@ -269,6 +303,8 @@ export function createAnalyticsService(db: DB) {
           totalPaise: o.bill?.totalPaise ?? o.subtotalPaise,
           itemCount: o.items.reduce((s, i) => s + i.quantity, 0),
           itemsSummary: o.items.map((i) => `${i.quantity}× ${i.itemName}`).join(', '),
+          discountPaise: o.bill?.discountPaise ?? 0,
+          readyMadePaise: o.items.filter((i) => i.noKitchen).reduce((s, i) => s + i.lineTotalPaise, 0),
         }))
         .filter((r) => {
           if (opts.payment === 'CANCELLED') return r.status === 'CANCELLED';

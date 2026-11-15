@@ -43,6 +43,7 @@ export function MenuManager() {
   const [query, setQuery] = useState('');
 
   const [newCat, setNewCat] = useState('');
+  const [newCatReady, setNewCatReady] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   // Item form: 'new' = adding, a number = editing that item, null = closed.
   const [editing, setEditing] = useState<'new' | number | null>(null);
@@ -127,10 +128,13 @@ export function MenuManager() {
     const name = newCat.trim();
     if (!name) return;
     const ok = await run(async () => {
-      const c = await api.createCategory(name);
+      const c = await api.createCategory(name, newCatReady);
       setSelected(c.id);
     }, `Category “${name}” added`);
-    if (ok) setNewCat('');
+    if (ok) {
+      setNewCat('');
+      setNewCatReady(false);
+    }
   }
 
   async function renameCategory(e: FormEvent) {
@@ -249,11 +253,17 @@ export function MenuManager() {
             </button>
           ))}
         </div>
-        <form onSubmit={(e) => void addCategory(e)} className="flex gap-2 w-full">
-          <input aria-label="New category name" placeholder="New category, e.g. Desserts" maxLength={60} value={newCat} onChange={(e) => setNewCat(e.target.value)} className={cx(inputClass, 'h-10 sm:h-11 min-w-0 flex-1')} />
-          <Button type="submit" variant="secondary" icon={Plus} disabled={busy || !newCat.trim()} className="shrink-0">
-            Add
-          </Button>
+        <form onSubmit={(e) => void addCategory(e)} className="w-full space-y-2">
+          <div className="flex gap-2">
+            <input aria-label="New category name" placeholder="New category, e.g. Desserts" maxLength={60} value={newCat} onChange={(e) => setNewCat(e.target.value)} className={cx(inputClass, 'h-10 sm:h-11 min-w-0 flex-1')} />
+            <Button type="submit" variant="secondary" icon={Plus} disabled={busy || !newCat.trim()} className="shrink-0">
+              Add
+            </Button>
+          </div>
+          <label className="flex items-center gap-2 text-sm text-ink-2">
+            <input type="checkbox" checked={newCatReady} onChange={(e) => setNewCatReady(e.target.checked)} className="h-4 w-4 accent-[var(--color-accent)]" />
+            Ready-made category (cold drinks, cakes…): goes on the bill, never to the kitchen
+          </label>
         </form>
       </section>
 
@@ -274,10 +284,14 @@ export function MenuManager() {
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="mr-auto font-semibold">
                   {cat.name}
+                  {cat.noKitchen && <span className="ml-2 rounded-full bg-fill px-2 py-0.5 text-xs font-semibold text-ink-2">Ready-made · not sent to kitchen</span>}
                   {!cat.isActive && <span className="ml-2 text-xs font-medium text-warning">Hidden from the order screen</span>}
                 </h3>
                 <Button size="sm" variant="secondary" icon={Pencil} onClick={() => setRenaming(cat.name)}>
                   Rename
+                </Button>
+                <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => api.updateCategory(cat.id, { noKitchen: !cat.noKitchen }), cat.noKitchen ? 'Now sent to the kitchen' : 'Now ready-made: never sent to the kitchen')}>
+                  {cat.noKitchen ? 'Send to kitchen' : 'Make ready-made'}
                 </Button>
                 <Button size="sm" variant="secondary" icon={cat.isActive ? EyeOff : Eye} disabled={busy} onClick={() => void run(() => api.updateCategory(cat.id, { isActive: !cat.isActive }), cat.isActive ? 'Category hidden' : 'Category shown')}>
                   {cat.isActive ? 'Hide' : 'Show'}

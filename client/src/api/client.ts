@@ -94,9 +94,9 @@ export const api = {
 
   // --- Menu & table editing (Superadmin) ---------------------------------------
   getManagedMenu: () => request<{ categories: ManagedCategory[] }>('/menu/manage').then((r) => r.categories),
-  createCategory: (name: string) =>
-    request<{ category: ManagedCategory }>('/menu/categories', { method: 'POST', body: JSON.stringify({ name }) }).then((r) => r.category),
-  updateCategory: (id: number, body: { name?: string; isActive?: boolean }) =>
+  createCategory: (name: string, noKitchen = false) =>
+    request<{ category: ManagedCategory }>('/menu/categories', { method: 'POST', body: JSON.stringify({ name, noKitchen }) }).then((r) => r.category),
+  updateCategory: (id: number, body: { name?: string; isActive?: boolean; noKitchen?: boolean }) =>
     request<{ category: { id: number; name: string; isActive: boolean } }>(`/menu/categories/${id}`, { method: 'PATCH', body: JSON.stringify(body) }).then((r) => r.category),
   deleteCategory: (id: number) => request<{ ok: true }>(`/menu/categories/${id}`, { method: 'DELETE' }),
   reorderCategories: (ids: number[]) => request<{ ok: true }>('/menu/categories/order', { method: 'PUT', body: JSON.stringify({ ids }) }),

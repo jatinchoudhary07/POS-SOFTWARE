@@ -73,8 +73,7 @@ export function tablesRouter(tables: TablesService, billing: BillingService, pay
 
   router.post('/:id/bill', staff, (req, res) => {
     const id = idParamSchema.parse(req.params.id);
-    const canChangeDiscount = requireSession(res).user.role === 'SUPERADMIN';
-    res.json(billing.generateTableBill(id, generateBillSchema.parse(req.body ?? {}), { canChangeDiscount }));
+    res.json(billing.generateTableBill(id, generateBillSchema.parse(req.body ?? {})));
   });
 
   router.post('/:id/payments', staff, async (req, res) => {

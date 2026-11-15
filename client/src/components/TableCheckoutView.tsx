@@ -9,13 +9,12 @@ import {
   Loader2,
   Printer,
   Smartphone,
-  Tag,
-  X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api/client';
-import type { Bill, DiscountRequest, PaymentRequest, TableCheckoutDTO } from '../api/types';
-import { formatBps, parsePercentToBps, parseRupeesToPaise, quickCashAmounts } from '../lib/amounts';
+import { DiscountEditor } from './DiscountEditor';
+import type { DiscountRequest, PaymentRequest, TableCheckoutDTO } from '../api/types';
+import { formatBps, parseRupeesToPaise, quickCashAmounts } from '../lib/amounts';
 import { cx } from '../lib/cx';
 import { newRequestId } from '../lib/id';
 import { formatPaise } from '../lib/money';
@@ -49,97 +48,6 @@ function Row({ label, value, strong, muted }: { label: React.ReactNode; value: s
   );
 }
 
-function DiscountEditor({ bill, disabled, onApply }: { bill: Bill; disabled: boolean; onApply: (d: DiscountRequest) => Promise<boolean> }) {
-  const [open, setOpen] = useState(false);
-  const [type, setType] = useState<'PERCENT' | 'AMOUNT'>('PERCENT');
-  const [value, setValue] = useState('');
-  const [reason, setReason] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    const parsed = type === 'PERCENT' ? parsePercentToBps(value) : parseRupeesToPaise(value);
-    if (!parsed) return setError(type === 'PERCENT' ? 'Enter a percentage like 10 or 12.5' : 'Enter an amount like 50 or 49.50');
-    if (reason.trim().length < 3) return setError('Give a short reason (kept on the bill)');
-    setBusy(true);
-    const ok = await onApply(type === 'PERCENT' ? { type, bps: parsed, reason: reason.trim() } : { type, paise: parsed, reason: reason.trim() });
-    setBusy(false);
-    if (ok) {
-      setOpen(false);
-      setValue('');
-      setReason('');
-      setError(null);
-    }
-  }
-
-  if (bill.discount.type !== 'NONE') {
-    return (
-      <Button size="sm" variant="plain" icon={X} disabled={disabled} onClick={() => void onApply({ type: 'NONE' })}>
-        Remove discount
-      </Button>
-    );
-  }
-
-  if (!open) {
-    return (
-      <Button size="sm" variant="secondary" icon={Tag} disabled={disabled} onClick={() => setOpen(true)}>
-        Add discount
-      </Button>
-    );
-  }
-
-  return (
-    <form onSubmit={submit} className="animate-enter mt-3 space-y-3 rounded-control bg-subtle p-3 text-sm">
-      <SegmentedControl
-        label="Discount type"
-        value={type}
-        onChange={(t) => {
-          setType(t);
-          setValue('');
-          setError(null);
-        }}
-        segments={[
-          { value: 'PERCENT', label: 'Percent %' },
-          { value: 'AMOUNT', label: 'Flat ₹' },
-        ]}
-      />
-      <div className="flex gap-2">
-        <label className="flex-1">
-          <span className={labelClass}>{type === 'PERCENT' ? 'Percentage' : 'Rupees'}</span>
-          <input
-            autoFocus
-            value={value}
-            inputMode="decimal"
-            placeholder={type === 'PERCENT' ? '10' : '100'}
-            onChange={(e) => setValue(e.target.value)}
-            className={cx(inputClass, 'h-10')}
-          />
-        </label>
-        <label className="flex-[2]">
-          <span className={labelClass}>Reason (required)</span>
-          <input
-            value={reason}
-            maxLength={100}
-            placeholder="e.g. Staff meal, promo"
-            onChange={(e) => setReason(e.target.value)}
-            className={cx(inputClass, 'h-10')}
-          />
-        </label>
-      </div>
-      {error && <p className="text-xs font-semibold text-danger">{error}</p>}
-      <div className="flex justify-end gap-2">
-        <Button size="sm" variant="plain" onClick={() => setOpen(false)}>
-          Cancel
-        </Button>
-        <Button size="sm" variant="primary" type="submit" loading={busy}>
-          Apply discount
-        </Button>
-      </div>
-    </form>
-  );
-}
-
 interface Props {
   tableId: number;
   onBack: () => void;
@@ -166,14 +74,21 @@ export function TableCheckoutView({ tableId, onBack }: Props) {
   // Idempotency key preserved per table bill attempt
   const keyRef = useRef<string>(newRequestId());
 
-  const load = useCallback(async () => {
+  // Every request that changes the bill takes a number; a slower, older answer never overwrites a newer one.
+  const seq = useRef(0);
+
+  // `refreshBill`: also recalculate the open bill (picks up tax changes). Only done when the page opens: recalculating
+  // makes the server announce the order again, so doing it on every live update would just keep triggering itself.
+  const load = useCallback(async (refreshBill = true) => {
+    const mine = ++seq.current;
     try {
       let c = await api.getTableCheckout(tableId);
+      if (mine !== seq.current) return; // a discount was just applied: do not regenerate the bill with the old one
       // Auto-generate or sync open bill
       const hasUnpaid = c.orders.some((o) => o.paymentStatus !== 'PAID');
       // While a payment is waiting on the terminal (or is unsure) the bill is frozen: regenerating it is refused by the server.
       const paymentOpen = c.payments.some((p) => p.status === 'PENDING' || p.status === 'UNKNOWN');
-      if (hasUnpaid && !paymentOpen && (!c.bill || c.bill.status === 'OPEN')) {
+      if (refreshBill && hasUnpaid && !paymentOpen && (!c.bill || c.bill.status === 'OPEN')) {
         const d = c.bill?.discount;
         const discount: DiscountRequest =
           d && d.type === 'PERCENT'
@@ -183,12 +98,14 @@ export function TableCheckoutView({ tableId, onBack }: Props) {
               : { type: 'NONE' };
         c = await api.generateTableBill(tableId, discount);
       }
+      if (mine !== seq.current) return;
       setData(c);
       setError(null);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Could not load table checkout');
     } finally {
-      setLoading(false);
+      // A superseded (older) request must not end the loading state: the newer one is still on its way.
+      if (mine === seq.current) setLoading(false);
     }
   }, [tableId]);
 
@@ -196,17 +113,31 @@ export function TableCheckoutView({ tableId, onBack }: Props) {
     void load();
   }, [load]);
 
+  // The bill total changed (e.g. a discount): the "I have verified the money" tick no longer applies, and an exact cash
+  // amount typed for the old total is kept exact for the new one.
+  const billTotal = data?.bill?.totalPaise ?? 0;
+  const prevTotal = useRef(billTotal);
+  const exactRef = useRef(false); // the cash box was filled with the "Exact" button, so it follows the total
+  useEffect(() => {
+    const old = prevTotal.current; // read before the state updater below runs
+    if (old === billTotal) return;
+    prevTotal.current = billTotal;
+    setVerified(false);
+    setCash((c) => (exactRef.current || parseRupeesToPaise(c) === old ? (billTotal / 100).toFixed(2) : c));
+  }, [billTotal]);
+
   // Real-time update subscription
   useEffect(() => {
     return subscribe(() => {
-      void load();
+      void load(false);
     });
   }, [subscribe, load]);
 
   async function applyDiscount(discount: DiscountRequest): Promise<boolean> {
+    const mine = ++seq.current;
     try {
       const updated = await api.generateTableBill(tableId, discount);
-      setData(updated);
+      if (mine === seq.current) setData(updated);
       toast({ tone: 'success', title: 'Discount updated' });
       return true;
     } catch (e) {
@@ -560,7 +491,10 @@ export function TableCheckoutView({ tableId, onBack }: Props) {
                         autoFocus
                         value={cash}
                         placeholder={(total / 100).toFixed(2)}
-                        onChange={(e) => setCash(e.target.value)}
+                        onChange={(e) => {
+                          exactRef.current = false;
+                          setCash(e.target.value);
+                        }}
                         className={cx(inputClass, 'h-12 text-lg font-bold tabular-nums')}
                       />
                     </label>
@@ -571,7 +505,10 @@ export function TableCheckoutView({ tableId, onBack }: Props) {
                         <button
                           key={amt}
                           type="button"
-                          onClick={() => setCash((amt / 100).toFixed(2))}
+                          onClick={() => {
+                            exactRef.current = i === 0;
+                            setCash((amt / 100).toFixed(2));
+                          }}
                           className="rounded-control bg-fill px-3 py-1.5 text-xs font-semibold text-ink hover:bg-line transition-colors"
                         >
                           {i === 0 ? `Exact ${formatPaise(amt)}` : formatPaise(amt)}

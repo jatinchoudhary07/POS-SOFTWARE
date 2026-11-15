@@ -4,7 +4,7 @@ import type { UserRole } from './db/schema';
 import type { EventBus } from './events';
 import { parseCookies, SESSION_COOKIE } from './lib/cookies';
 import type { AuthService } from './services/authService';
-import { toKitchenOrder, type KitchenOrderDTO, type OrderDTO } from './services/orderService';
+import { needsKitchen, toKitchenOrder, type KitchenOrderDTO, type OrderDTO } from './services/orderService';
 
 /**
  * Real-time updates over Socket.IO, attached to the SAME http.Server and port as the REST API.
@@ -71,11 +71,11 @@ export function attachRealtime(
 
   const onCreated = (order: OrderDTO) => {
     io.to('staff').emit('order.created', { order });
-    io.to('kitchen').emit('order.created', { order: toKitchenOrder(order) });
+    if (needsKitchen(order)) io.to('kitchen').emit('order.created', { order: toKitchenOrder(order) });
   };
   const onUpdated = (order: OrderDTO, meta?: { kitchen: boolean }) => {
     io.to('staff').emit('order.updated', { order });
-    if (meta?.kitchen !== false) io.to('kitchen').emit('order.updated', { order: toKitchenOrder(order) });
+    if (meta?.kitchen !== false && (needsKitchen(order) || order.status === 'COMPLETED')) io.to('kitchen').emit('order.updated', { order: toKitchenOrder(order) });
   };
   // Logout / credential change: drop the affected live connections immediately.
   const onRevoked = ({ userId, keepSessionId, onlySessionId }: { userId: number; keepSessionId?: string; onlySessionId?: string }) => {

@@ -84,9 +84,10 @@ function TodaySales({ onOpenOrder }: { onOpenOrder: (orderId: number) => void })
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const isToday = date === toKey(new Date());
-  const [tab, setTab] = useState<'today' | 'history' | 'credit'>('today');
+  const [tab, setTab] = useState<'today' | 'history' | 'credit'>(role === 'SUPERADMIN' ? 'today' : 'history');
 
   const load = useCallback(async () => {
+    if (role !== 'SUPERADMIN') return; // the server only serves sales totals to the Superadmin
     setLoading(true);
     try {
       setSummary(await api.dailySummary(date));
@@ -96,7 +97,7 @@ function TodaySales({ onOpenOrder }: { onOpenOrder: (orderId: number) => void })
     } finally {
       setLoading(false);
     }
-  }, [date]);
+  }, [date, role]);
 
   useEffect(() => {
     void load();
@@ -140,7 +141,7 @@ function TodaySales({ onOpenOrder }: { onOpenOrder: (orderId: number) => void })
       <div role="tablist" aria-label="Sales sections" className="mx-4 mb-3 inline-flex w-fit gap-1 rounded-full bg-fill p-1 lg:mx-6">
         {(
           [
-            ['today', 'Sales'],
+            ...(role === 'SUPERADMIN' ? ([['today', 'Sales']] as const) : []),
             ['history', 'Order history'],
             ['credit', 'Credit'],
           ] as const

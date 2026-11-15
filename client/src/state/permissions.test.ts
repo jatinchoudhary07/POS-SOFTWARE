@@ -14,7 +14,7 @@ describe('screen permissions', () => {
     expect(canView('RECEPTION', 'settings')).toBe(false);
     expect(canView('RECEPTION', 'kitchen')).toBe(false);
     expect(LANDING.RECEPTION).toBe('tables');
-    expect(can.manageDiscounts('RECEPTION')).toBe(false);
+    expect(can.manageDiscounts('RECEPTION')).toBe(true);
     expect(can.refundOrResolve('RECEPTION')).toBe(false);
   });
 

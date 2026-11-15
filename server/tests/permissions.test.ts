@@ -34,7 +34,7 @@ const MATRIX: [string, UserRole[], (api: Api, fx: Fx) => ReturnType<Api['get']>]
   ['PATCH status -> COMPLETED (served)', [S, R], (a, f) => a.patch(`/api/orders/${f.openId}/status`).send({ status: 'COMPLETED' })],
   ['GET checkout', [S, R], (a, f) => a.get(`/api/orders/${f.openId}/checkout`)],
   ['POST bill', [S, R], (a, f) => a.post(`/api/orders/${f.openId}/bill`).send({})],
-  ['POST bill with discount', [S], (a, f) => a.post(`/api/orders/${f.openId}/bill`).send({ discount: { type: 'PERCENT', bps: 1000, reason: 'Friend' } })],
+  ['POST bill with discount', [S, R], (a, f) => a.post(`/api/orders/${f.openId}/bill`).send({ discount: { type: 'PERCENT', bps: 1000, reason: 'Friend' } })],
   ['POST cash payment', [S, R], (a, f) => a.post(`/api/orders/${f.openId}/payments`).send({ method: 'CASH', idempotencyKey: requestId(), expectedTotalPaise: 24000, tenderedPaise: 24000 })],
   ['POST UPI payment', [S, R], (a, f) => a.post(`/api/orders/${f.openId}/payments`).send({ method: 'UPI_MANUAL', idempotencyKey: requestId(), expectedTotalPaise: 24000, outcome: 'SUCCEEDED', manuallyVerified: true })],
   ['GET receipt', [S, R], (a, f) => a.get(`/api/orders/${f.orderId}/receipt`)],
@@ -42,7 +42,8 @@ const MATRIX: [string, UserRole[], (api: Api, fx: Fx) => ReturnType<Api['get']>]
   ['POST resolve payment', [S], (a, f) => a.post(`/api/payments/${f.paymentId}/resolve`).send({ outcome: 'FAILED', note: 'Checked' })],
   ['GET settings', [S, R], (a) => a.get('/api/settings')],
   ['PUT settings', [S], (a) => a.put('/api/settings').send({ restaurantName: 'X', roundToRupee: false, taxes: [] })],
-  ["GET today's sales", [S, R], (a) => a.get('/api/reports/daily')],
+  ["GET today's sales", [S], (a) => a.get('/api/reports/daily')],
+  ['GET daily goal', [S], (a) => a.get('/api/settings/daily-goal')],
   ["GET another day's sales", [S], (a) => a.get('/api/reports/daily?date=2020-01-01')],
   ['GET logins', [S], (a) => a.get('/api/auth/accounts')],
   ['PUT login', [S], (a) => a.put('/api/auth/accounts/3').send({ password: 'whatever-1', currentPassword: PASSWORDS.SUPERADMIN })],
@@ -97,20 +98,19 @@ describe('role-specific rules', () => {
     await set('KITCHEN', 'CANCELLED').expect(409); // invalid for everyone -> transition error, not 403
   });
 
-  it('reception can bill and keep an existing discount, but not add, change or remove one', async () => {
+  it('reception can add, change and remove a discount (with a reason) and then take payment', async () => {
     const ctx = setupTestApp();
     const { openId } = await fixtures(ctx);
     const reception = ctx.as('RECEPTION');
     await reception.post(`/api/orders/${openId}/bill`).send({}).expect(200);
-    await reception.post(`/api/orders/${openId}/bill`).send({ discount: { type: 'AMOUNT', paise: 1000, reason: 'Friend' } }).expect(403);
-    await ctx.api.post(`/api/orders/${openId}/bill`).send({ discount: { type: 'AMOUNT', paise: 1000, reason: 'Friend' } }).expect(200);
-    // Re-generating with the same discount (what checkout does on open) is fine...
+    const given = await reception.post(`/api/orders/${openId}/bill`).send({ discount: { type: 'AMOUNT', paise: 1000, reason: 'Friend' } }).expect(200);
+    expect(given.body.bill.discount).toMatchObject({ type: 'AMOUNT', paise: 1000, reason: 'Friend' });
+    await reception.post(`/api/orders/${openId}/bill`).send({ discount: { type: 'PERCENT', bps: 1000 } }).expect(400); // a reason is still required
     const same = await reception.post(`/api/orders/${openId}/bill`).send({ discount: { type: 'AMOUNT', paise: 1000, reason: 'Friend' } }).expect(200);
     expect(same.body.bill.totalPaise).toBe(23000);
-    // ...changing or removing it is not.
-    await reception.post(`/api/orders/${openId}/bill`).send({ discount: { type: 'AMOUNT', paise: 2000, reason: 'Friend' } }).expect(403);
-    await reception.post(`/api/orders/${openId}/bill`).send({ discount: { type: 'NONE' } }).expect(403);
-    // And the bill is unchanged; reception can still take payment.
+    await reception.post(`/api/orders/${openId}/bill`).send({ discount: { type: 'AMOUNT', paise: 2000, reason: 'Friend' } }).expect(200);
+    await reception.post(`/api/orders/${openId}/bill`).send({ discount: { type: 'AMOUNT', paise: 1000, reason: 'Friend' } }).expect(200);
+    // Reception takes payment on the discounted bill.
     await reception.post(`/api/orders/${openId}/payments`).send({ method: 'CASH', idempotencyKey: requestId(), expectedTotalPaise: 23000, tenderedPaise: 23000 }).expect(201);
   });
 

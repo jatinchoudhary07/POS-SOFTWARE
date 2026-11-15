@@ -92,6 +92,15 @@ describe('kitchenLanes', () => {
     expect(lanes.READY.map((o) => o.id)).toEqual([4]);
   });
 
+  it('shows only the items to cook, and leaves out orders that are all ready-made', () => {
+    const item = (id: number, itemName: string, noKitchen: boolean) => ({ id, menuItemId: id, itemName, unitPricePaise: 100, quantity: 1, lineTotalPaise: 100, noKitchen });
+    const mixed = { ...order(1), items: [item(1, 'Pizza', false), item(2, 'Coke (Can)', true)] };
+    const drinksOnly = { ...order(2), items: [item(3, 'Coke (Can)', true)] };
+    const lanes = kitchenLanes(mapOf(mixed, drinksOnly));
+    expect(lanes.NEW.map((o) => o.id)).toEqual([1]);
+    expect(lanes.NEW[0].items.map((i) => i.itemName)).toEqual(['Pizza']);
+  });
+
   it('does not reorder a lane when another order changes status', () => {
     let m: OrderMap = mapOf(order(1, 'PREPARING', 10), order(2, 'PREPARING', 20), order(3, 'PREPARING', 30));
     m = upsertOrder(m, order(2, 'READY', 20, 40));

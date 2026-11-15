@@ -413,15 +413,15 @@ function Overview({
                   <Sparkles size={12} className="text-amber-400" />
                   Net Revenue
                 </span>
-                <Delta now={t.netPaise} before={p.netPaise} className="bg-white/95" />
+                <Delta now={t.netPaise - data.readyMade.revenuePaise} before={p.netPaise - p.readyMadePaise} className="bg-white/95" />
               </div>
 
               <div className="mt-4">
                 <span className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight tabular-nums text-white">
-                  {formatPaise(t.netPaise)}
+                  {formatPaise(t.netPaise - data.readyMade.revenuePaise)}
                 </span>
                 <p className="mt-1.5 text-xs sm:text-sm font-medium text-rose-200/80">
-                  {formatPaise(t.grossPaise)} gross sales
+                  {formatPaise(t.grossPaise)} gross sales (all items) &bull; ready-made sales are shown separately
                 </p>
               </div>
             </div>
@@ -502,6 +502,29 @@ function Overview({
           </div>
         </div>
       </div>
+
+      {/* Ready-made items (cold drinks, cakes...): their own figure, not part of net revenue above */}
+      {data.readyMade.quantity > 0 && (
+        <div className="rounded-card border border-line/70 bg-surface p-5 shadow-xs">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-ink-3">Ready-made sales</p>
+              <p className="mt-1 text-2xl font-black tracking-tight tabular-nums text-ink">{formatPaise(data.readyMade.revenuePaise)}</p>
+            </div>
+            <p className="text-xs font-medium text-ink-2">{data.readyMade.quantity} sold &bull; not included in net revenue</p>
+          </div>
+          <ul className="mt-3 grid gap-x-8 sm:grid-cols-2">
+            {data.readyMade.items.map((i) => (
+              <li key={i.name} className="flex items-center justify-between gap-3 border-t border-line/60 py-2 text-sm">
+                <span className="min-w-0 truncate font-semibold text-ink">{i.name}</span>
+                <span className="shrink-0 tabular-nums text-ink-2">
+                  {i.quantity} × &bull; <span className="font-bold text-ink">{formatPaise(i.revenuePaise)}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* 2. Cafe Live Intelligence Strip (Replaces the 4 disjointed mini-cards) */}
       {hasSales && (

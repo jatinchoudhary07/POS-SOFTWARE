@@ -31,8 +31,8 @@ export function loadMenu(db: DB, { menu = seedMenu, details = cafeDetails } = {}
     menu.forEach((cat, ci) => {
       const existing = tx.select().from(menuCategories).where(eq(menuCategories.name, cat.name)).get();
       const categoryId = existing
-        ? (tx.update(menuCategories).set({ sortOrder: ci, isActive: true }).where(eq(menuCategories.id, existing.id)).run(), existing.id)
-        : tx.insert(menuCategories).values({ name: cat.name, sortOrder: ci }).returning({ id: menuCategories.id }).get().id;
+        ? (tx.update(menuCategories).set({ sortOrder: ci, isActive: true, noKitchen: cat.noKitchen ?? false }).where(eq(menuCategories.id, existing.id)).run(), existing.id)
+        : tx.insert(menuCategories).values({ name: cat.name, sortOrder: ci, noKitchen: cat.noKitchen ?? false }).returning({ id: menuCategories.id }).get().id;
       keepCategoryIds.push(categoryId);
 
       const keepItemIds: number[] = [];

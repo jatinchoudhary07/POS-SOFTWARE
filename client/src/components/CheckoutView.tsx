@@ -6,19 +6,17 @@ import {
   CreditCard,
   HandCoins,
   Loader2,
-  Percent,
   Printer,
   RotateCcw,
   ShieldCheck,
   Smartphone,
-  Tag,
   TriangleAlert,
-  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api/client';
-import type { Bill, Checkout, DiscountRequest, Payment, PaymentRequest } from '../api/types';
-import { formatBps, parsePercentToBps, parseRupeesToPaise, quickCashAmounts } from '../lib/amounts';
+import { DiscountEditor } from './DiscountEditor';
+import type { Checkout, DiscountRequest, Payment, PaymentRequest } from '../api/types';
+import { formatBps, parseRupeesToPaise, quickCashAmounts } from '../lib/amounts';
 import { cx } from '../lib/cx';
 import { newRequestId } from '../lib/id';
 import { formatPaise } from '../lib/money';
@@ -52,86 +50,6 @@ function Row({ label, value, strong, muted }: { label: React.ReactNode; value: s
         {strong ? <AnimatedValue value={value} /> : value}
       </span>
     </div>
-  );
-}
-
-function DiscountEditor({ bill, disabled, onApply }: { bill: Bill; disabled: boolean; onApply: (d: DiscountRequest) => Promise<boolean> }) {
-  const [open, setOpen] = useState(false);
-  const [type, setType] = useState<'PERCENT' | 'AMOUNT'>('PERCENT');
-  const [value, setValue] = useState('');
-  const [reason, setReason] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    const parsed = type === 'PERCENT' ? parsePercentToBps(value) : parseRupeesToPaise(value);
-    if (!parsed) return setError(type === 'PERCENT' ? 'Enter a percentage like 10 or 12.5' : 'Enter an amount like 50 or 49.50');
-    if (reason.trim().length < 3) return setError('Give a short reason (kept on the bill)');
-    setBusy(true);
-    const ok = await onApply(type === 'PERCENT' ? { type, bps: parsed, reason: reason.trim() } : { type, paise: parsed, reason: reason.trim() });
-    setBusy(false);
-    if (ok) {
-      setOpen(false);
-      setValue('');
-      setReason('');
-      setError(null);
-    }
-  }
-
-  if (bill.discount.type !== 'NONE') {
-    return (
-      <Button size="sm" variant="plain" icon={X} disabled={disabled} onClick={() => void onApply({ type: 'NONE' })} className="max-lg:h-7">
-        Remove discount
-      </Button>
-    );
-  }
-  if (!open) {
-    return (
-      <Button size="sm" variant="plain" icon={Tag} disabled={disabled} onClick={() => setOpen(true)} className="max-lg:h-7">
-        Add discount
-      </Button>
-    );
-  }
-  return (
-    <form onSubmit={submit} className="w-full animate-enter space-y-3 rounded-control bg-subtle p-3">
-      <div className="flex gap-2">
-        <SegmentedControl
-          label="Discount type"
-          className="w-40 shrink-0"
-          value={type}
-          onChange={setType}
-          segments={[
-            { value: 'PERCENT', label: '%', icon: Percent },
-            { value: 'AMOUNT', label: '₹' },
-          ]}
-        />
-        <label className="flex-1">
-          <span className="sr-only">Discount {type === 'PERCENT' ? 'percentage' : 'amount in rupees'}</span>
-          <input
-            autoFocus
-            inputMode="decimal"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            placeholder={type === 'PERCENT' ? 'e.g. 10' : 'e.g. 50'}
-            className={cx(inputClass, 'h-9')}
-          />
-        </label>
-      </div>
-      <label className="block">
-        <span className="sr-only">Reason for discount</span>
-        <input value={reason} maxLength={120} onChange={(e) => setReason(e.target.value)} placeholder="Reason (required)" className={cx(inputClass, 'h-9')} />
-      </label>
-      {error && <p className="text-sm font-medium text-danger">{error}</p>}
-      <div className="flex justify-end gap-2">
-        <Button size="sm" variant="plain" onClick={() => setOpen(false)}>
-          Cancel
-        </Button>
-        <Button size="sm" variant="primary" type="submit" loading={busy}>
-          Apply discount
-        </Button>
-      </div>
-    </form>
   );
 }
 
@@ -483,6 +401,16 @@ function TakePayment({ checkout, onPaid, onReload }: { checkout: Checkout; onPai
 
   useEffect(() => setVerified(false), [total, method]);
 
+  // When the total changes (e.g. a discount) and the cash box held the exact old total, keep it "exact" for the new total.
+  const prevTotal = useRef(total);
+  const exactRef = useRef(false); // the cash box was filled with the "Exact" button, so it follows the total
+  useEffect(() => {
+    const old = prevTotal.current;
+    if (old === total) return;
+    prevTotal.current = total;
+    setCash((c) => (exactRef.current || parseRupeesToPaise(c) === old ? (total / 100).toFixed(2) : c));
+  }, [total]);
+
   const tendered = parseRupeesToPaise(cash);
   const short = tendered !== null && tendered < total ? total - tendered : 0;
   const change = tendered !== null && tendered >= total ? tendered - total : null;
@@ -586,7 +514,10 @@ function TakePayment({ checkout, onPaid, onReload }: { checkout: Checkout; onPai
                 autoFocus={isDesktop}
                 inputMode="decimal"
                 value={cash}
-                onChange={(e) => setCash(e.target.value)}
+                onChange={(e) => {
+                  exactRef.current = false;
+                  setCash(e.target.value);
+                }}
                 placeholder="0.00"
                 aria-invalid={cash !== '' && tendered === null}
                 className={cx(inputClass, 'h-14 pl-9 text-2xl font-semibold tabular-nums max-lg:h-11 max-lg:text-xl')}
@@ -595,7 +526,10 @@ function TakePayment({ checkout, onPaid, onReload }: { checkout: Checkout; onPai
           </label>
           <div className="flex flex-wrap gap-1.5 lg:gap-2">
             {[total, ...quickCashAmounts(total)].map((v, i) => (
-              <Button key={v} size="sm" variant="secondary" onClick={() => setCash((v / 100).toFixed(2))} className="max-lg:h-8 max-lg:px-2.5 max-lg:text-xs">
+              <Button key={v} size="sm" variant="secondary" onClick={() => {
+                exactRef.current = i === 0;
+                setCash((v / 100).toFixed(2));
+              }} className="max-lg:h-8 max-lg:px-2.5 max-lg:text-xs">
                 {i === 0 ? `Exact ${formatPaise(v)}` : formatPaise(v)}
               </Button>
             ))}
@@ -735,9 +669,14 @@ export function CheckoutView({ orderId, onBack }: { orderId: number; onBack: () 
   const [data, setData] = useState<Checkout | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Every request that changes the bill takes a number; a slower, older answer never overwrites a newer one.
+  const seq = useRef(0);
+
   const load = useCallback(async () => {
+    const mine = ++seq.current;
     try {
       let c = await api.getCheckout(orderId);
+      if (mine !== seq.current) return;
       // Make sure an open bill reflects the current tax settings (keeps any discount).
       if (c.order.paymentStatus === 'UNPAID' || c.order.paymentStatus === 'FAILED') {
         const d = c.bill?.discount;
@@ -749,6 +688,7 @@ export function CheckoutView({ orderId, onBack }: { orderId: number; onBack: () 
               : { type: 'NONE' };
         c = await api.generateBill(orderId, discount);
       }
+      if (mine !== seq.current) return;
       setData(c);
       setError(null);
     } catch (e) {
@@ -764,14 +704,21 @@ export function CheckoutView({ orderId, onBack }: { orderId: number; onBack: () 
   useEffect(
     () =>
       subscribe(({ order }) => {
-        if (order.id === orderId) void api.getCheckout(orderId).then(setData).catch(() => {});
+        if (order.id !== orderId) return;
+        const mine = ++seq.current;
+        void api
+          .getCheckout(orderId)
+          .then((c) => mine === seq.current && setData(c))
+          .catch(() => {});
       }),
     [subscribe, orderId],
   );
 
   async function applyDiscount(discount: DiscountRequest): Promise<boolean> {
+    const mine = ++seq.current;
     try {
-      setData(await api.generateBill(orderId, discount));
+      const updated = await api.generateBill(orderId, discount);
+      if (mine === seq.current) setData(updated);
       return true;
     } catch (e) {
       toast({ tone: 'error', title: 'Discount not applied', description: e instanceof ApiError ? e.message : undefined });

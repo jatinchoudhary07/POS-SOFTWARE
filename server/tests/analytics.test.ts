@@ -17,6 +17,22 @@ async function paidOrder(ctx: ReturnType<typeof setupTestApp>, name: string, qua
 const today = () => dayKey(new Date());
 
 describe('owner analytics', () => {
+  it('reports ready-made sales (cold drinks, cakes...) separately from the item figures', async () => {
+    const ctx = setupTestApp();
+    const cat = (await ctx.api.post('/api/menu/categories').send({ name: 'Ready-made', noKitchen: true })).body.category;
+    await ctx.api.post('/api/menu/items').send({ categoryId: cat.id, name: 'Coke (Can)', pricePaise: 3000, isVeg: true });
+    await paidOrder(ctx, 'Paneer Tikka', 1);
+    await paidOrder(ctx, 'Coke (Can)', 2);
+    const d = (await ctx.api.get(`/api/reports/analytics?from=${today()}&to=${today()}`)).body.analytics;
+    expect(d.readyMade).toEqual({ quantity: 2, revenuePaise: 6000, items: [{ name: 'Coke (Can)', quantity: 2, revenuePaise: 6000 }] });
+    expect(d.totals.itemsSold).toBe(1); // the Coke is not counted with the kitchen items
+    expect(d.topItems.map((i: any) => i.name)).toEqual(['Paneer Tikka']);
+    expect(d.byCategory.map((c: any) => c.category)).not.toContain('Ready-made');
+    const rows = (await ctx.api.get(`/api/reports/history?from=${today()}&to=${today()}`)).body.rows;
+    expect(rows.every((r: any) => r.discountPaise === 0)).toBe(true);
+    expect(rows.map((r: any) => r.readyMadePaise).sort()).toEqual([0, 6000]); // the row of the Coke order says how much is ready-made
+  });
+
   it('summarises sales, items, tables and compares with the previous period', async () => {
     const ctx = setupTestApp();
     const a = await paidOrder(ctx, 'Paneer Tikka', 2, '4');
@@ -59,7 +75,7 @@ describe('owner analytics', () => {
     const ctx = setupTestApp();
     expect((await ctx.as('RECEPTION').get(`/api/reports/analytics?from=${today()}&to=${today()}`)).status).toBe(403);
     expect((await ctx.as('RECEPTION').get(`/api/reports/history?from=${today()}&to=${today()}`)).status).toBe(403);
-    expect((await ctx.as('RECEPTION').get('/api/reports/daily')).status).toBe(200);
+    expect((await ctx.as('RECEPTION').get('/api/reports/daily')).status).toBe(403);
     expect((await ctx.api.get('/api/reports/analytics?from=2026-02-31&to=2026-03-01')).status).toBe(400);
     expect((await ctx.api.get('/api/reports/analytics?from=2026-03-05&to=2026-03-01')).status).toBe(400);
     expect((await ctx.api.get('/api/reports/analytics?from=2020-01-01&to=2026-03-01')).status).toBe(400);

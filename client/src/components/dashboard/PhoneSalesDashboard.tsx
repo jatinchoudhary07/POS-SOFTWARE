@@ -178,11 +178,12 @@ export function PhoneSalesDashboard({ onOpenOrder }: Props) {
   const otherDays = can.viewOtherDays(role);
   const todayKey = toKey(new Date());
 
-  const [tab, setTab] = useState<Tab>('dashboard');
+  // Reception can open the Sales page but never sees totals, counts or income figures.
+  const [tab, setTab] = useState<Tab>(role === 'SUPERADMIN' ? 'dashboard' : 'history');
   const [preset, setPreset] = useState<Preset>('today');
   const [range, setRange] = useState(() => presetRange('today'));
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
-  const [daily, setDaily] = useState<DailySummary | null>(null);
+  const [daily] = useState<DailySummary | null>(null); // never loaded: reception gets no sales totals
   const [recentRemote, setRecentRemote] = useState<HistoryRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -193,6 +194,7 @@ export function PhoneSalesDashboard({ onOpenOrder }: Props) {
   const [editGoal, setEditGoal] = useState(false);
   const [savingGoal, setSavingGoal] = useState(false);
   const loadGoal = useCallback(async () => {
+    if (!isSuperadmin) return;
     try {
       const g = await api.getDailyGoal();
       lastGoalPaise = g;
@@ -200,7 +202,7 @@ export function PhoneSalesDashboard({ onOpenOrder }: Props) {
     } catch {
       /* keep the last known goal */
     }
-  }, []);
+  }, [isSuperadmin]);
   useEffect(() => {
     void loadGoal();
     // pick up a change made on another device when this screen comes back into view
@@ -226,8 +228,6 @@ export function PhoneSalesDashboard({ onOpenOrder }: Props) {
         ]);
         setAnalytics(an);
         setRecentRemote(hist.rows);
-      } else {
-        setDaily(await api.dailySummary(range.from));
       }
       setError(null);
       void loadGoal();
@@ -280,7 +280,7 @@ export function PhoneSalesDashboard({ onOpenOrder }: Props) {
     if (analytics) {
       const a = analytics.totals;
       return {
-        net: a.netPaise,
+        net: a.netPaise - analytics.readyMade.revenuePaise, // ready-made sales are shown on their own
         orders: a.orderCount,
         paid: a.paidCount,
         avg: a.avgOrderPaise,
@@ -290,7 +290,7 @@ export function PhoneSalesDashboard({ onOpenOrder }: Props) {
         digital: (analytics.byMethod.UPI_MANUAL?.totalPaise ?? 0) + (analytics.byMethod.TERMINAL?.totalPaise ?? 0) + analytics.credit.collectedUpiPaise,
         creditOwed: analytics.credit.outstandingPaise,
         creditCustomers: analytics.credit.owingCustomers,
-        prevNet: analytics.previous.netPaise,
+        prevNet: analytics.previous.netPaise - analytics.previous.readyMadePaise,
       };
     }
     const d = daily;
@@ -405,15 +405,15 @@ export function PhoneSalesDashboard({ onOpenOrder }: Props) {
         </header>
 
         {/* Tabs with a sliding indicator */}
-        <div role="tablist" aria-label="Sales sections" className="relative mt-4 grid w-full max-w-sm grid-cols-3 rounded-full bg-white/70 p-1 shadow-sm ring-1 ring-white backdrop-blur">
+        <div role="tablist" aria-label="Sales sections" className={cx('relative mt-4 grid w-full max-w-sm rounded-full bg-white/70 p-1 shadow-sm ring-1 ring-white backdrop-blur', isSuperadmin ? 'grid-cols-3' : 'grid-cols-2')}>
           <span
             aria-hidden
-            className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full bg-slate-900 shadow-md transition-transform duration-300 ease-[cubic-bezier(0.34,1.3,0.64,1)]"
-            style={{ transform: `translateX(${['dashboard', 'history', 'credit'].indexOf(tab) * 100}%)` }}
+            className={cx('absolute top-1 bottom-1 left-1 rounded-full bg-slate-900 shadow-md transition-transform duration-300 ease-[cubic-bezier(0.34,1.3,0.64,1)]', isSuperadmin ? 'w-[calc((100%-8px)/3)]' : 'w-[calc((100%-8px)/2)]')}
+            style={{ transform: `translateX(${(isSuperadmin ? ['dashboard', 'history', 'credit'] : ['history', 'credit']).indexOf(tab) * 100}%)` }}
           />
           {(
             [
-              ['dashboard', 'Dashboard', LayoutDashboard],
+              ...(isSuperadmin ? ([['dashboard', 'Dashboard', LayoutDashboard]] as const) : []),
               ['history', 'Orders', ReceiptText],
               ['credit', 'Credit', HandCoins],
             ] as const
@@ -654,6 +654,27 @@ export function PhoneSalesDashboard({ onOpenOrder }: Props) {
                 </div>
               </Panel>
 
+              {/* Ready-made items (cold drinks, cakes...) are not part of the total above */}
+              {analytics && analytics.readyMade.quantity > 0 && (
+                <Panel delay={140}>
+                  <p className="text-xs font-medium text-slate-500">Ready-made sales</p>
+                  <p className="mt-0.5 text-2xl font-black tracking-tight text-slate-900">
+                    <Money paise={analytics.readyMade.revenuePaise} hidden={hidden} />
+                  </p>
+                  <p className="text-[11px] text-slate-500">{analytics.readyMade.quantity} sold · not included in total sales</p>
+                  <ul className="mt-3 divide-y divide-slate-100">
+                    {analytics.readyMade.items.map((i) => (
+                      <li key={i.name} className="flex items-center justify-between gap-3 py-2 text-sm">
+                        <span className="min-w-0 truncate font-semibold text-slate-800">{i.name}</span>
+                        <span className="shrink-0 tabular-nums text-slate-500">
+                          {i.quantity} × · <Money paise={i.revenuePaise} hidden={hidden} className="font-bold text-slate-900" />
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </Panel>
+              )}
+
               {/* 3. Items */}
               <Panel delay={200}>
                 <div className="flex items-center justify-between">
@@ -732,6 +753,8 @@ function TxRow({ row: r, index, hidden, onOpen }: { row: HistoryRow; index: numb
             {refunded ? '−' : '+'}
             {hidden ? '••••' : formatPaise(r.totalPaise)}
           </span>
+          {r.discountPaise > 0 && !hidden && <span className="text-[10px] font-semibold text-rose-500">discount −{formatPaise(r.discountPaise)}</span>}
+          {r.readyMadePaise > 0 && !hidden && <span className="text-[10px] font-semibold text-slate-400">incl. {formatPaise(r.readyMadePaise)} ready-made</span>}
           <span className={cx('rounded-full px-1.5 py-px text-[10px] font-bold', badge.cls)}>{badge.label}</span>
         </span>
       </button>

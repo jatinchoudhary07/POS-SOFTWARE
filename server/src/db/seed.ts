@@ -27,7 +27,7 @@ export function seed(db: DB, { reset = false, menu = seedMenu }: { reset?: boole
     menu.forEach((cat, ci) => {
       const { id } = tx
         .insert(menuCategories)
-        .values({ name: cat.name, sortOrder: ci })
+        .values({ name: cat.name, sortOrder: ci, noKitchen: cat.noKitchen ?? false })
         .returning({ id: menuCategories.id })
         .get();
       tx.insert(menuItems)

@@ -11,11 +11,15 @@ export interface MenuItem {
   pricePaise: number;
   isAvailable: boolean;
   isVeg: boolean;
+  /** Ready-made item (cold drink, cake...): billed, but never sent to the kitchen. */
+  noKitchen: boolean;
 }
 
 export interface MenuCategory {
   id: number;
   name: string;
+  /** Ready-made category: its items are billed but never sent to the kitchen. */
+  noKitchen: boolean;
   items: MenuItem[];
 }
 
@@ -45,6 +49,8 @@ export interface OrderItem {
   sentToKitchen?: boolean;
   /** a dine-in guest asked for this dish to be packed to take away */
   packed?: boolean;
+  /** ready-made item (cold drink, cake...): on the bill, never shown to the kitchen */
+  noKitchen?: boolean;
 }
 
 export type OrderPaymentStatus = 'UNPAID' | 'PAID' | 'FAILED' | 'UNCERTAIN' | 'REFUNDED';
@@ -68,6 +74,8 @@ export interface Order {
   paymentStatus: OrderPaymentStatus;
   paymentMethod: PaymentMethod | null;
   billTotalPaise: number | null;
+  /** Discount given on the bill (0 when none). */
+  discountPaise?: number;
   subtotalPaise: number;
   itemCount: number;
   createdAt: string;
@@ -326,12 +334,20 @@ export interface ItemStat {
   revenuePaise: number;
 }
 
+export interface ReadyMadeSales {
+  quantity: number;
+  revenuePaise: number;
+  items: ItemStat[];
+}
+
 export interface Analytics {
   from: string;
   to: string;
   days: number;
   totals: PeriodTotals & { discountPaise: number; taxPaise: number; itemsSold: number };
-  previous: PeriodTotals;
+  previous: PeriodTotals & { readyMadePaise: number };
+  /** Cold drinks, cakes etc. Sold separately: kept out of the item figures, and of the headline total on the dashboards. */
+  readyMade: ReadyMadeSales;
   byDay: { date: string; netPaise: number; orders: number }[];
   byHour: Bucket[];
   byWeekday: Bucket[];
@@ -356,6 +372,10 @@ export interface HistoryRow {
   totalPaise: number;
   itemCount: number;
   itemsSummary: string;
+  /** Part of this order's amount that is ready-made items; 0 when none. */
+  readyMadePaise: number;
+  /** Discount given on this order's bill; 0 when none. */
+  discountPaise: number;
 }
 
 export interface HistoryQuery {

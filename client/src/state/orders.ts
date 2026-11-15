@@ -69,7 +69,11 @@ export interface KitchenLanes {
 export function kitchenLanes(map: OrderMap): KitchenLanes {
   const lanes: KitchenLanes = { NEW: [], PREPARING: [], READY: [] };
   for (const o of map.values()) {
-    if (o.status === 'NEW' || o.status === 'PREPARING' || o.status === 'READY') lanes[o.status].push(o);
+    if (o.status !== 'NEW' && o.status !== 'PREPARING' && o.status !== 'READY') continue;
+    // Ready-made items (cold drinks, cakes...) are on the bill but are never cooked: the kitchen board shows only the rest.
+    const items = (o.items as { noKitchen?: boolean }[]).filter((i) => !i.noKitchen);
+    if (items.length === 0 && o.items.length > 0) continue; // nothing to cook on this order
+    lanes[o.status].push(items.length === o.items.length ? o : ({ ...o, items } as LiveOrder));
   }
   lanes.NEW.sort(byCreatedAsc);
   lanes.PREPARING.sort(byCreatedAsc);

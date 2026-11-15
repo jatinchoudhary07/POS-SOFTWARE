@@ -4,9 +4,8 @@ import { setupTestApp } from './helpers';
 describe('the daily sales goal is shared by every device', () => {
   it('starts at ₹5,000 and is the same for every signed-in staff login', async () => {
     const ctx = setupTestApp();
-    for (const who of [ctx.api, ctx.as('RECEPTION')]) {
-      expect((await who.get('/api/settings/daily-goal').expect(200)).body).toEqual({ dailyGoalPaise: 500000 });
-    }
+    expect((await ctx.api.get('/api/settings/daily-goal').expect(200)).body).toEqual({ dailyGoalPaise: 500000 });
+    await ctx.as('RECEPTION').get('/api/settings/daily-goal').expect(403); // income figure: Superadmin only
   });
 
   it('only the Superadmin can change it, and the new goal shows on every other device', async () => {
@@ -15,10 +14,9 @@ describe('the daily sales goal is shared by every device', () => {
     await reception.put('/api/settings/daily-goal').send({ dailyGoalPaise: 1500000 }).expect(403);
     await ctx.as('KITCHEN').put('/api/settings/daily-goal').send({ dailyGoalPaise: 1500000 }).expect(403);
     await ctx.anon.put('/api/settings/daily-goal').send({ dailyGoalPaise: 1500000 }).expect(401);
-    expect((await reception.get('/api/settings/daily-goal')).body.dailyGoalPaise).toBe(500000); // nothing changed
+    expect((await ctx.api.get('/api/settings/daily-goal')).body.dailyGoalPaise).toBe(500000); // nothing changed
 
     expect((await ctx.api.put('/api/settings/daily-goal').send({ dailyGoalPaise: 1500000 }).expect(200)).body).toEqual({ dailyGoalPaise: 1500000 });
-    expect((await reception.get('/api/settings/daily-goal')).body.dailyGoalPaise).toBe(1500000); // another device
     expect((await ctx.api.get('/api/settings/daily-goal')).body.dailyGoalPaise).toBe(1500000);
   });
 

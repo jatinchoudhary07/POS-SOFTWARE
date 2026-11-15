@@ -30,8 +30,8 @@ export function orderBillingRouter(billing: BillingService, paytm?: PaytmPayment
   // Creates or recalculates the open bill (amounts come from the stored order + tax settings).
   router.post('/:id/bill', staff, (req, res) => {
     const id = idParamSchema.parse(req.params.id);
-    const canChangeDiscount = requireSession(res).user.role === 'SUPERADMIN';
-    res.json(billing.generateBill(id, generateBillSchema.parse(req.body ?? {}), { canChangeDiscount }));
+    // Superadmin and Reception can both give a discount (it needs a reason and is shown in sales and on the receipt).
+    res.json(billing.generateBill(id, generateBillSchema.parse(req.body ?? {})));
   });
 
   // 201 = a new payment attempt was recorded; 200 = same idempotencyKey seen before.
@@ -103,8 +103,8 @@ export function settingsRouter(billing: BillingService, paytm?: PaytmPayments): 
   router.put('/', superadmin, (req, res) => {
     res.json({ settings: billing.updateSettings(updateSettingsSchema.parse(req.body)) });
   });
-  // The daily sales goal: every signed-in staff device reads it, only the Superadmin changes it.
-  router.get('/daily-goal', staff, (_req, res) => {
+  // The daily sales goal is an income figure: only the Superadmin reads or changes it.
+  router.get('/daily-goal', superadmin, (_req, res) => {
     res.json({ dailyGoalPaise: billing.getDailyGoal() });
   });
   router.put('/daily-goal', superadmin, (req, res) => {
@@ -115,12 +115,9 @@ export function settingsRouter(billing: BillingService, paytm?: PaytmPayments): 
 
 export function reportsRouter(billing: BillingService): Router {
   const router = Router();
-  router.get('/daily', staff, (req, res) => {
+  // Sales totals and income figures are Superadmin-only; reception never sees them.
+  router.get('/daily', superadmin, (req, res) => {
     const date = reportDateSchema.parse(typeof req.query.date === 'string' ? req.query.date : undefined);
-    // Reception sees today's figures for daily operations; other days are Superadmin-only.
-    if (requireSession(res).user.role !== 'SUPERADMIN' && date && date !== billing.todayKey()) {
-      throw new AppError(403, 'FORBIDDEN', "Only the Superadmin can view other days' sales");
-    }
     res.json({ summary: billing.dailySummary(date) });
   });
   return router;

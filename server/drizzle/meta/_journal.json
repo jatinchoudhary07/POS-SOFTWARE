@@ -106,6 +106,13 @@
       "when": 1794295937656,
       "tag": "0014_charming_luckman",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1794764795225,
+      "tag": "0015_petite_jack_power",
+      "breakpoints": true
     }
   ]
 }

@@ -19,6 +19,7 @@ const item = (id: number, pricePaise: number, extra: Partial<MenuItem> = {}): Me
   pricePaise,
   isAvailable: true,
   isVeg: true,
+  noKitchen: false,
   ...extra,
 });
 
@@ -74,7 +75,7 @@ describe('cart', () => {
     let s = run([{ type: 'add', item: item(1, 100) }, { type: 'add', item: item(2, 100) }]);
     s = cartReducer(s, {
       type: 'syncMenu',
-      categories: [{ id: 1, name: 'C', items: [item(1, 150, { isAvailable: false })] }],
+      categories: [{ id: 1, name: 'C', noKitchen: false, items: [item(1, 150, { isAvailable: false })] }],
     });
     expect(s.lines[0]).toMatchObject({ unitPricePaise: 150, available: false });
     expect(s.lines[1].available).toBe(false); // item 2 no longer on menu

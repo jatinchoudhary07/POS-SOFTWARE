@@ -36,6 +36,8 @@ export const menuCategories = sqliteTable(
     name: text('name').notNull(),
     sortOrder: integer('sort_order').notNull().default(0),
     isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
+    // A "ready-made" category (cold drinks, cakes, chocolates...): its items are billed like any item but never sent to the kitchen.
+    noKitchen: integer('no_kitchen', { mode: 'boolean' }).notNull().default(false),
     ...timestamps,
   },
   (t) => [uniqueIndex('menu_categories_name_unique').on(t.name)],
@@ -153,6 +155,8 @@ export const orderItems = sqliteTable(
     kitchenDone: integer('kitchen_done', { mode: 'boolean' }).notNull().default(false),
     // true when a dine-in guest asked for this dish to be packed to take away (same bill, kitchen packs it).
     packed: integer('packed', { mode: 'boolean' }).notNull().default(false),
+    // Snapshot of the menu item's "ready-made" flag: these lines are hidden from the kitchen.
+    noKitchen: integer('no_kitchen', { mode: 'boolean' }).notNull().default(false),
     createdAt: timestamps.createdAt,
   },
   (t) => [
