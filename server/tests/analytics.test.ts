@@ -24,7 +24,18 @@ describe('owner analytics', () => {
     await paidOrder(ctx, 'Paneer Tikka', 1);
     await paidOrder(ctx, 'Coke (Can)', 2);
     const d = (await ctx.api.get(`/api/reports/analytics?from=${today()}&to=${today()}`)).body.analytics;
-    expect(d.readyMade).toEqual({ quantity: 2, revenuePaise: 6000, items: [{ name: 'Coke (Can)', quantity: 2, revenuePaise: 6000 }] });
+    expect(d.readyMade).toMatchObject({
+      quantity: 2,
+      revenuePaise: 6000,
+      orderCount: 1,
+      items: [{ name: 'Coke (Can)', quantity: 2, revenuePaise: 6000, orders: 1 }],
+      byCategory: [{ quantity: 2, revenuePaise: 6000 }],
+      byDay: [{ date: today(), quantity: 2, revenuePaise: 6000 }],
+    });
+    expect(d.readyMade.items[0].category).toBe(d.readyMade.byCategory[0].category);
+    expect(d.readyMade.byHour.reduce((n: number, h: any) => n + h.count, 0)).toBe(2);
+    expect(d.readyMade.byType.DINE_IN.totalPaise + d.readyMade.byType.TAKEAWAY.totalPaise).toBe(6000);
+    expect(d.previous.readyMadeQuantity).toBe(0);
     expect(d.totals.itemsSold).toBe(1); // the Coke is not counted with the kitchen items
     expect(d.topItems.map((i: any) => i.name)).toEqual(['Paneer Tikka']);
     expect(d.byCategory.map((c: any) => c.category)).not.toContain('Ready-made');

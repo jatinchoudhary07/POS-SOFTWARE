@@ -334,10 +334,25 @@ export interface ItemStat {
   revenuePaise: number;
 }
 
+export interface ReadyMadeItem extends ItemStat {
+  /** Its type: the menu category it belongs to (Cold drinks, Cakes...). */
+  category: string;
+  /** Paid orders that had this item. */
+  orders: number;
+}
+
 export interface ReadyMadeSales {
   quantity: number;
   revenuePaise: number;
-  items: ItemStat[];
+  /** Paid orders with at least one ready-made item. */
+  orderCount: number;
+  items: ReadyMadeItem[];
+  byCategory: { category: string; quantity: number; revenuePaise: number }[];
+  byDay: { date: string; quantity: number; revenuePaise: number }[];
+  /** `count` is units sold in that hour. */
+  byHour: Bucket[];
+  /** `count` is orders. */
+  byType: Record<OrderType, Bucket>;
 }
 
 export interface Analytics {
@@ -345,7 +360,7 @@ export interface Analytics {
   to: string;
   days: number;
   totals: PeriodTotals & { discountPaise: number; taxPaise: number; itemsSold: number };
-  previous: PeriodTotals & { readyMadePaise: number };
+  previous: PeriodTotals & { readyMadePaise: number; readyMadeQuantity: number };
   /** Cold drinks, cakes etc. Sold separately: kept out of the item figures, and of the headline total on the dashboards. */
   readyMade: ReadyMadeSales;
   byDay: { date: string; netPaise: number; orders: number }[];

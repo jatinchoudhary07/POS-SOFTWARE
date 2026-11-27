@@ -27,6 +27,7 @@ import { can } from '../../state/permissions';
 import { fromKey, hourLabel, hourWindow, presetRange, PRESET_LABELS, shiftDay, shortDate, toKey, type Preset } from './dates';
 import { CreditBook } from '../CreditBook';
 import { BADGE, fromLive, SalesHistory } from './SalesHistory';
+import { ReadyMadeCard, ReadyMadeScreen } from './ReadyMade';
 import { useCountUp } from './useCountUp';
 
 type Tab = 'dashboard' | 'history' | 'credit';
@@ -62,7 +63,7 @@ function Panel({ children, delay = 0, className }: { children: ReactNode; delay?
   return (
     <div
       className={cx(
-        'animate-card-rise min-w-0 rounded-[32px] bg-white/70 p-4 shadow-[0_18px_50px_-18px_rgba(120,80,40,0.25)] ring-1 ring-white backdrop-blur-xl sm:p-5',
+        'frost animate-card-rise min-w-0 rounded-[32px] p-4 sm:p-5',
         className,
       )}
       style={{ animationDelay: `${delay}ms` }}
@@ -189,6 +190,13 @@ export function PhoneSalesDashboard({ onOpenOrder }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [hidden, setHidden] = useState(false);
   const [picked, setPicked] = useState<number | null>(null);
+  // The ready-made sales screen, opened from its card under the summary. The date controls above keep working on it.
+  const [readyOpen, setReadyOpen] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  const showReadyMade = (open: boolean) => {
+    setReadyOpen(open);
+    scroller.current?.scrollTo({ top: 0 });
+  };
   // The goal lives on the server, so every device shows the same one. Only the Superadmin can change it.
   const [goalPaise, setGoalPaise] = useState(lastGoalPaise);
   const [editGoal, setEditGoal] = useState(false);
@@ -357,7 +365,7 @@ export function PhoneSalesDashboard({ onOpenOrder }: Props) {
   const maxQty = Math.max(...items.map((i) => i.quantity), 1);
 
   return (
-    <div className="relative flex min-h-0 w-full max-w-full flex-1 flex-col overflow-x-hidden overflow-y-auto bg-linear-to-br from-[#f6e7d8] via-[#faf1e8] to-[#dcefe9]">
+    <div ref={scroller} className="relative flex min-h-0 w-full max-w-full flex-1 flex-col overflow-x-hidden overflow-y-auto bg-linear-to-br from-[#f6e7d8] via-[#faf1e8] to-[#dcefe9]">
       {/* Drifting colour blobs behind the glass panels */}
       <div aria-hidden className="pointer-events-none absolute -top-16 -left-20 h-72 w-72 animate-float rounded-full bg-orange-200/50 blur-3xl" />
       <div aria-hidden className="pointer-events-none absolute top-1/3 -right-24 h-80 w-80 animate-float rounded-full bg-teal-200/50 blur-3xl [animation-delay:-3s]" />
@@ -423,7 +431,10 @@ export function PhoneSalesDashboard({ onOpenOrder }: Props) {
               type="button"
               role="tab"
               aria-selected={tab === value}
-              onClick={() => setTab(value)}
+              onClick={() => {
+                setTab(value);
+                setReadyOpen(false);
+              }}
               className={cx(
                 'relative z-10 flex h-10 items-center justify-center gap-1.5 rounded-full text-[13px] font-bold transition-colors duration-300',
                 tab === value ? 'text-white' : 'text-slate-600 hover:text-slate-900',
@@ -445,6 +456,8 @@ export function PhoneSalesDashboard({ onOpenOrder }: Props) {
             <CreditBook />
           ) : tab === 'history' ? (
             <SalesHistory key={`${range.from}${range.to}`} from={range.from} to={range.to} isSuperadmin={isSuperadmin} onOpenOrder={onOpenOrder} />
+          ) : readyOpen && analytics ? (
+            <ReadyMadeScreen data={analytics} rangeLabel={dateLabel} hidden={hidden} onBack={() => showReadyMade(false)} />
           ) : (
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
               {/* 1. Summary */}
@@ -559,6 +572,17 @@ export function PhoneSalesDashboard({ onOpenOrder }: Props) {
                 </ul>
               </Panel>
 
+              {/* Ready-made items (cold drinks, cakes...) are not part of the sales above. Opens the full screen. */}
+              {analytics && (
+                <ReadyMadeCard
+                  data={analytics.readyMade}
+                  previousPaise={analytics.previous.readyMadePaise}
+                  hidden={hidden}
+                  onOpen={() => showReadyMade(true)}
+                  className="self-start"
+                />
+              )}
+
               {/* 2. Total sales chart */}
               <Panel delay={120}>
                 <p className="text-xs font-medium text-slate-500">Total sales</p>
@@ -653,27 +677,6 @@ export function PhoneSalesDashboard({ onOpenOrder }: Props) {
                   </div>
                 </div>
               </Panel>
-
-              {/* Ready-made items (cold drinks, cakes...) are not part of the total above */}
-              {analytics && analytics.readyMade.quantity > 0 && (
-                <Panel delay={140}>
-                  <p className="text-xs font-medium text-slate-500">Ready-made sales</p>
-                  <p className="mt-0.5 text-2xl font-black tracking-tight text-slate-900">
-                    <Money paise={analytics.readyMade.revenuePaise} hidden={hidden} />
-                  </p>
-                  <p className="text-[11px] text-slate-500">{analytics.readyMade.quantity} sold · not included in total sales</p>
-                  <ul className="mt-3 divide-y divide-slate-100">
-                    {analytics.readyMade.items.map((i) => (
-                      <li key={i.name} className="flex items-center justify-between gap-3 py-2 text-sm">
-                        <span className="min-w-0 truncate font-semibold text-slate-800">{i.name}</span>
-                        <span className="shrink-0 tabular-nums text-slate-500">
-                          {i.quantity} × · <Money paise={i.revenuePaise} hidden={hidden} className="font-bold text-slate-900" />
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </Panel>
-              )}
 
               {/* 3. Items */}
               <Panel delay={200}>

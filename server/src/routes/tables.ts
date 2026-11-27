@@ -8,6 +8,7 @@ import {
   createTableSchema,
   generateBillSchema,
   idParamSchema,
+  moveTableSchema,
   recordPaymentSchema,
   saveTablesSchema,
   updateTableSchema,
@@ -48,6 +49,12 @@ export function tablesRouter(tables: TablesService, billing: BillingService, pay
   router.post('/:id/clear', staff, (req, res) => {
     const id = idParamSchema.parse(req.params.id);
     res.json({ table: tables.clearTable(id) });
+  });
+
+  // Guests changed seats: move the running orders and bill to a free table.
+  router.post('/:id/move', staff, (req, res) => {
+    const id = idParamSchema.parse(req.params.id);
+    res.json({ table: tables.moveTable(id, moveTableSchema.parse(req.body).toTableId) });
   });
 
   // Update/rename/activate/deactivate a table (Superadmin only)

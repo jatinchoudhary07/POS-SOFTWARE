@@ -270,6 +270,63 @@
   border: 1px solid rgba(255, 255, 255, 0.8);
 }
 
+/*
+ * Sales dashboard materials.
+ * .frost      content panels: a frosted sheet that lets the coloured backdrop glow through.
+ * .frost-bar  the sticky bar of controls above the content (the only true "glass" layer).
+ * .frost-inset a quiet fill for things sitting ON a frosted panel: never a second layer of blur.
+ */
+.frost {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.74), rgba(255, 255, 255, 0.56));
+  -webkit-backdrop-filter: blur(28px) saturate(170%);
+  backdrop-filter: blur(28px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 24px 48px -28px rgba(15, 23, 42, 0.22);
+}
+.frost-bar {
+  background: rgba(255, 255, 255, 0.6);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  backdrop-filter: blur(30px) saturate(180%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow:
+    0 1px 0 rgba(15, 23, 42, 0.05),
+    0 14px 32px -22px rgba(15, 23, 42, 0.25);
+}
+.frost-inset {
+  background: rgba(255, 255, 255, 0.58);
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.05);
+}
+.frost-lift {
+  transition:
+    transform 0.3s var(--ease-out-soft),
+    box-shadow 0.3s var(--ease-out-soft);
+}
+.frost-lift:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 32px 56px -28px rgba(15, 23, 42, 0.32);
+}
+/* No blur available, or the person asked for less transparency: solid, fully legible panels. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .frost,
+  .frost-bar {
+    background: rgba(255, 255, 255, 0.96);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .frost,
+  .frost-bar {
+    background: #fff;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

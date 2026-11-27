@@ -1,4 +1,5 @@
 import {
+  ArrowRightLeft,
   BellRing,
   CheckCheck,
   CircleAlert,
@@ -73,6 +74,9 @@ export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOr
   const [selectedTableId, setSelectedTableId] = useState<number | null>(null);
   const [detail, setDetail] = useState<TableDetailDTO | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  // "Change table": the list of free tables is open for this table id.
+  const [movingFrom, setMovingFrom] = useState<number | null>(null);
+  const [moveBusy, setMoveBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   // The Tables button in the nav was tapped again: back to the All tab, with any open table closed.
@@ -175,6 +179,22 @@ export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOr
     setSelectedTableId(id);
     void loadTableDetails(id);
   };
+
+  async function moveTo(from: TableTileDTO, to: TableTileDTO) {
+    setMoveBusy(true);
+    try {
+      await api.moveTable(from.id, to.id);
+      toast({ tone: 'success', title: `Moved ${from.name} to ${to.name}` });
+      setMovingFrom(null);
+      setDetail(null);
+      handleSelectTable(to.id);
+    } catch (e) {
+      toast({ tone: 'error', title: 'Could not change table', description: e instanceof ApiError ? e.message : undefined });
+    } finally {
+      setMoveBusy(false);
+      void loadTables();
+    }
+  }
 
   const filteredTiles = useMemo(() => {
     let res = tiles;
@@ -856,6 +876,39 @@ export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOr
                   </Button>
                 ) : null}
               </div>
+
+              {/* Change table: guests moved to another seat; their orders and bill go with them. */}
+              {detail.table.status === 'OCCUPIED' && !(detail.table.paymentState === 'PAID' && detail.table.kitchenStatus === 'COMPLETED') && (
+                <div className="border-b border-line bg-canvas/50 px-5 py-3">
+                  {movingFrom !== detail.table.id ? (
+                    <Button size="sm" variant="secondary" icon={ArrowRightLeft} className="w-full" onClick={() => setMovingFrom(detail.table.id)}>
+                      Change table
+                    </Button>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-bold text-ink">Move {detail.table.name} to…</p>
+                        <Button size="sm" variant="plain" disabled={moveBusy} onClick={() => setMovingFrom(null)}>
+                          Cancel
+                        </Button>
+                      </div>
+                      {tiles.some((t) => t.status === 'AVAILABLE' && t.isActive && t.id !== detail.table.id) ? (
+                        <div className="grid max-h-44 grid-cols-3 gap-2 overflow-y-auto">
+                          {tiles
+                            .filter((t) => t.status === 'AVAILABLE' && t.isActive && t.id !== detail.table.id)
+                            .map((t) => (
+                              <Button key={t.id} size="sm" variant="secondary" disabled={moveBusy} onClick={() => void moveTo(detail.table, t)}>
+                                {t.name}
+                              </Button>
+                            ))}
+                        </div>
+                      ) : (
+                        <p className="text-sm text-ink-2">No free table right now.</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Drawer Scrollable Body: Active Dine-in Orders */}
               <div className="flex-1 overflow-y-auto p-5">

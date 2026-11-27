@@ -1,10 +1,10 @@
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { DB } from '../db/client';
-import { billOrders, bills, diningTables, orders, restaurantSettings, taxRates } from '../db/schema';
+import { billOrders, bills, diningTables, orders, restaurantSettings, taxRates, payments } from '../db/schema';
 import { computeBill } from '../lib/billing';
 import { AppError, notFound } from '../lib/errors';
 import type { CreateTableInput, UpdateTableInput } from '../validation';
-import type { OrderDTO } from './orderService';
+import { needsKitchen, type OrderDTO } from './orderService';
 
 import type { EventBus } from '../events';
 
@@ -356,6 +356,65 @@ export function createTablesService(db: DB, opts?: TablesServiceOptions) {
       });
 
       return this.list();
+    },
+
+    /**
+     * Guests changed seats: moves everything running on one table (orders, kitchen tickets and their bill) to a
+     * free table. Nothing about the money changes. Moving onto a table that is in use is refused, so two
+     * parties' bills can never get mixed.
+     */
+    moveTable(fromId: number, toId: number): TableTileDTO {
+      if (fromId === toId) throw new AppError(400, 'SAME_TABLE', 'Choose a different table to move to');
+
+      const movedIds = db.transaction((tx) => {
+        const from = tx.select().from(diningTables).where(eq(diningTables.id, fromId)).get();
+        if (!from) throw notFound(`Table ${fromId} not found`);
+        const to = tx.select().from(diningTables).where(eq(diningTables.id, toId)).get();
+        if (!to) throw notFound(`Table ${toId} not found`);
+        if (!to.isActive) throw new AppError(400, 'TABLE_INACTIVE', `Table "${to.name}" is inactive`);
+        if (computeTile(to).status !== 'AVAILABLE') {
+          throw new AppError(409, 'TABLE_OCCUPIED', `Table "${to.name}" is already in use. Choose a free table.`);
+        }
+
+        // What is on the table right now: the same rule the table tiles use.
+        const clearedAt = from.clearedAt?.getTime() ?? 0;
+        const current = findDineInOrders(from).filter((o) => o.paymentStatus !== 'PAID' || o.status !== 'COMPLETED' || Date.parse(o.createdAt) > clearedAt);
+        if (current.length === 0) throw new AppError(409, 'TABLE_EMPTY', `There is nothing to move on table "${from.name}"`);
+        if (current.every((o) => o.paymentStatus === 'PAID' && o.status === 'COMPLETED')) {
+          throw new AppError(409, 'TABLE_SETTLED', `Table "${from.name}" is already paid and served. Clear it instead.`);
+        }
+
+        const ids = current.map((o) => o.id);
+        const billIds = [
+          ...new Set([
+            ...tx.select({ id: billOrders.billId }).from(billOrders).where(inArray(billOrders.orderId, ids)).all().map((r) => r.id),
+            ...tx.select({ id: bills.id }).from(bills).where(inArray(bills.orderId, ids)).all().map((r) => r.id),
+          ]),
+        ];
+        const open = tx.select({ orderId: payments.orderId, billId: payments.billId }).from(payments).where(inArray(payments.status, ['PENDING', 'UNKNOWN'])).all();
+        if (open.some((p) => ids.includes(p.orderId) || (p.billId !== null && billIds.includes(p.billId)))) {
+          throw new AppError(409, 'PAYMENT_IN_PROGRESS', 'A payment on this table is still in progress. Finish it before changing tables.');
+        }
+
+        const at = new Date();
+        tx.update(orders).set({ tableId: to.id, tableNumber: to.name, updatedAt: at }).where(inArray(orders.id, ids)).run();
+        if (billIds.length > 0) {
+          tx.update(bills).set({ tableId: to.id, updatedAt: at }).where(and(inArray(bills.id, billIds), eq(bills.tableId, from.id))).run();
+          // A bill printed with the old table name has to be printed again.
+          tx.update(bills).set({ printedAt: null }).where(and(inArray(bills.id, billIds), eq(bills.status, 'OPEN'))).run();
+        }
+        return ids;
+      });
+
+      if (opts?.events && opts?.loadOrder) {
+        for (const id of movedIds) {
+          const order = opts.loadOrder(id);
+          opts.events.emit('order.updated', order);
+          // Tell the kitchen where to take food it has not served yet.
+          if (order.status !== 'COMPLETED' && needsKitchen(order)) opts.events.emit('order.alert', { kind: 'CHANGED', order });
+        }
+      }
+      return computeTile(db.select().from(diningTables).where(eq(diningTables.id, toId)).get()!);
     },
 
     /** Vacates / clears a table once all orders are settled, marking remaining orders COMPLETED. */

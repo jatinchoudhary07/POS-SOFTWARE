@@ -239,5 +239,7 @@ export const api = {
       body: JSON.stringify(payment),
     }),
   getTableReceipt: (id: number) => request<TableReceiptDTO>(`/tables/${id}/receipt`),
+  moveTable: (id: number, toTableId: number) =>
+    request<{ table: TableTileDTO }>(`/tables/${id}/move`, { method: 'POST', body: JSON.stringify({ toTableId }) }).then((r) => r.table),
   clearTable: (id: number) => request<{ table: TableTileDTO }>(`/tables/${id}/clear`, { method: 'POST' }).then((r) => r.table),
 };

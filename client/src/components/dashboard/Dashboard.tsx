@@ -15,34 +15,47 @@ import {
   ReceiptText,
   RotateCcw,
   RotateCw,
+  ShoppingBasket,
   Smartphone,
-  Sparkles,
   TrendingUp,
   Utensils,
   UtensilsCrossed,
+  type LucideIcon,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError } from '../../api/client';
 import type { Analytics } from '../../api/types';
 import { cx } from '../../lib/cx';
 import { formatPaise } from '../../lib/money';
 import { useLiveOrders } from '../../state/LiveOrders';
-import { Button, IconButton } from '../ui/Button';
-import { inputClass } from '../ui/fields';
-import { Card, Columns, compactRupees, Delta, RankBars, SERIES, Split } from './charts';
+import { Card, Columns, compactRupees, Delta, RankBars, Split } from './charts';
 import { fromKey, hourLabel, hourWindow, PRESET_LABELS, presetRange, shortDate, shiftDay, toKey, type Preset } from './dates';
 import { CreditBook } from '../CreditBook';
+import { Backdrop, Count, IconTile, Money, OVERLINE, Segmented, Spark } from './glass';
 import { OrderHistory } from './OrderHistory';
+import { ReadyMadeCard, ReadyMadeScreen } from './ReadyMade';
 
 type Section = 'overview' | 'items' | 'history' | 'credit';
-const SECTIONS: { value: Section; label: string; icon: typeof LayoutDashboard }[] = [
-  { value: 'overview', label: 'Executive Overview', icon: LayoutDashboard },
-  { value: 'items', label: 'Menu Performance', icon: Utensils },
-  { value: 'history', label: 'Order History', icon: ReceiptText },
+const SECTIONS: { value: Section; label: string; icon: LucideIcon }[] = [
+  { value: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { value: 'items', label: 'Menu', icon: Utensils },
+  { value: 'history', label: 'Orders', icon: ReceiptText },
   { value: 'credit', label: 'Credit', icon: HandCoins },
 ];
+const PRESET_OPTIONS = (Object.keys(PRESET_LABELS) as Preset[]).map((p) => ({ value: p, label: PRESET_LABELS[p] }));
+
+/** Chart colours: the brand orange for money, a calm blue for counts, then supporting hues. */
+const ORANGE = '#f97316';
+const BLUE = '#0ea5e9';
+const GREEN = '#10b981';
+const VIOLET = '#8b5cf6';
+const AMBER = '#f59e0b';
 
 const ordersCount = (n: number) => `${n} ${n === 1 ? 'order' : 'orders'}`;
+
+/** Round control on the bar of controls: quiet until hovered. */
+const BAR_BUTTON =
+  'flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-600 transition-all hover:bg-white hover:text-slate-900 hover:shadow-sm active:scale-90 disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:shadow-none';
 
 export function Dashboard({
   onOpenOrder,
@@ -58,6 +71,18 @@ export function Dashboard({
   const [data, setData] = useState<Analytics | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // The ready-made sales screen, opened from its card on the overview. The date controls above keep working on it.
+  const [readyOpen, setReadyOpen] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  const showReadyMade = (open: boolean) => {
+    setReadyOpen(open);
+    scroller.current?.scrollTo({ top: 0 });
+  };
+  const go = (s: Section) => {
+    setSection(s);
+    setReadyOpen(false);
+    scroller.current?.scrollTo({ top: 0 });
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -88,30 +113,15 @@ export function Dashboard({
     if (p !== 'custom') setRange(presetRange(p));
   }
 
-  function stepDay(offset: number) {
-    const baseDate = isSingleDay ? range.from : offset < 0 ? range.from : range.to;
-    const target = shiftDay(baseDate, offset);
-    if (target > todayKey) return;
-    setRange({ from: target, to: target });
-    if (target === todayKey) {
-      setPreset('today');
-    } else if (target === shiftDay(todayKey, -1)) {
-      setPreset('yesterday');
-    } else {
-      setPreset('custom');
-    }
+  /** Show one day, and light up the preset it matches (if any). */
+  function showDay(day: string) {
+    if (!day || day > todayKey) return;
+    setRange({ from: day, to: day });
+    setPreset(day === todayKey ? 'today' : day === shiftDay(todayKey, -1) ? 'yesterday' : 'custom');
   }
 
-  function pickDate(dateStr: string) {
-    if (!dateStr || dateStr > todayKey) return;
-    setRange({ from: dateStr, to: dateStr });
-    if (dateStr === todayKey) {
-      setPreset('today');
-    } else if (dateStr === shiftDay(todayKey, -1)) {
-      setPreset('yesterday');
-    } else {
-      setPreset('custom');
-    }
+  function stepDay(offset: number) {
+    showDay(shiftDay(isSingleDay ? range.from : offset < 0 ? range.from : range.to, offset));
   }
 
   const rangeLabel =
@@ -121,238 +131,215 @@ export function Dashboard({
 
   const insights = useMemo(() => {
     if (!data) return null;
-    const hour = data.byHour.reduce((best, h, i) => (h.count > data.byHour[best].count ? i : best), 0);
-    const weekday = data.byWeekday.reduce((best, h, i) => (h.totalPaise > data.byWeekday[best].totalPaise ? i : best), 0);
-    const bestDay = data.byDay.reduce((best, d) => (d.netPaise > best.netPaise ? d : best), data.byDay[0]);
-    return { hour, weekday, bestDay };
+    return { hour: data.byHour.reduce((best, h, i) => (h.count > data.byHour[best].count ? i : best), 0) };
   }, [data]);
 
   return (
-    <div className="flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-y-auto overflow-x-hidden bg-canvas">
-      {/* Top Glassmorphism Dashboard Header */}
-      <div className="border-b border-line bg-surface/90 px-4 pt-4 pb-3.5 backdrop-blur-md sm:px-6">
-        <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-xl font-black tracking-tight text-ink sm:text-2xl">Sales & Analytics</h1>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800 ring-1 ring-emerald-500/20">
-                <span className="h-2 w-2 rounded-full bg-emerald-600 animate-pulse" />
-                Live Sync
-              </span>
-            </div>
+    <div className="relative flex min-h-0 w-full max-w-full min-w-0 flex-1 flex-col overflow-hidden">
+      <Backdrop />
 
-            {/* Date Stepper Slider (< Date >) & Direct Calendar Picker */}
-            <div className="mt-2.5 flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1 rounded-control bg-fill p-1 ring-1 ring-line/80">
-                <IconButton
-                  icon={ChevronLeft}
-                  variant="plain"
-                  aria-label="Previous day"
-                  className="h-8 w-8 hover:bg-surface cursor-pointer text-ink-2 hover:text-ink"
-                  onClick={() => stepDay(-1)}
-                  title="Step backward 1 day"
-                />
-
-                {/* Interactive Date Pill with Native Calendar Datepicker Picker */}
-                <div className="relative flex items-center gap-2 px-2.5 py-1 text-xs sm:text-sm font-bold text-ink cursor-pointer hover:text-accent group select-none">
-                  <CalendarDays size={15} className="text-accent shrink-0 group-hover:scale-110 transition-transform" aria-hidden />
-                  <span className="min-w-36 text-center truncate sm:min-w-48">
-                    {rangeLabel}
+      <div ref={scroller} className="relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
+        {/* Bar of controls: the one true glass layer, it floats over the content as it scrolls. */}
+        <header className="frost-bar sticky top-0 z-20 px-4 py-3 sm:px-6 lg:px-8">
+          <div className="mx-auto flex max-w-7xl flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
+              <div className="mr-auto flex items-center gap-3">
+                <h1 className="text-[26px] leading-none font-semibold tracking-[-0.03em] text-slate-900">Sales</h1>
+                {includesToday && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/12 px-2.5 py-1 text-[11px] font-semibold text-emerald-700" title="Figures follow orders and payments as they happen">
+                    <span className="relative flex h-1.5 w-1.5">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-70" />
+                      <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    </span>
+                    Live
                   </span>
-                  <input
-                    type="date"
-                    max={todayKey}
-                    value={isSingleDay ? range.from : range.to}
-                    onChange={(e) => e.target.value && pickDate(e.target.value)}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                    title="Click to select any specific date from calendar"
-                  />
-                </div>
-
-                <IconButton
-                  icon={ChevronRight}
-                  variant="plain"
-                  aria-label="Next day"
-                  disabled={isToday}
-                  className={cx(
-                    'h-8 w-8 hover:bg-surface cursor-pointer text-ink-2 hover:text-ink',
-                    isToday && 'opacity-25 cursor-not-allowed hover:bg-transparent',
-                  )}
-                  onClick={() => stepDay(1)}
-                  title={isToday ? 'Already at today' : 'Step forward 1 day'}
-                />
+                )}
               </div>
 
-              {/* Jump to Today Button */}
-              {!isToday && (
-                <button
-                  type="button"
-                  onClick={() => choose('today')}
-                  className="inline-flex h-9 items-center rounded-control bg-accent-tint px-3.5 text-xs font-bold text-accent hover:bg-accent hover:text-white transition-all cursor-pointer shadow-2xs"
-                  title="Jump back to today"
-                >
-                  Today
+              {/* Day stepper: the date itself opens the calendar */}
+              <div className="flex items-center rounded-full bg-slate-900/[0.06] p-1">
+                <button type="button" aria-label="Previous day" title="Previous day" onClick={() => stepDay(-1)} className={cx(BAR_BUTTON, 'h-8 w-8')}>
+                  <ChevronLeft size={17} aria-hidden />
                 </button>
-              )}
+                <label className="group relative flex h-8 cursor-pointer items-center gap-2 rounded-full px-3 text-[13px] font-semibold text-slate-900 transition-colors hover:bg-white/70" title="Pick a date">
+                  <CalendarDays size={15} className="shrink-0 text-orange-500" aria-hidden />
+                  <span className="min-w-36 truncate text-center lg:min-w-52">{rangeLabel}</span>
+                  <input
+                    type="date"
+                    aria-label="Pick a date"
+                    max={todayKey}
+                    value={isSingleDay ? range.from : range.to}
+                    onChange={(e) => showDay(e.target.value)}
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  />
+                </label>
+                <button type="button" aria-label="Next day" title={isToday ? 'Already at today' : 'Next day'} disabled={isToday} onClick={() => stepDay(1)} className={cx(BAR_BUTTON, 'h-8 w-8')}>
+                  <ChevronRight size={17} aria-hidden />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1 rounded-full bg-slate-900/[0.06] p-1">
+                {onSwitchToPhone && (
+                  <button type="button" aria-label="Phone layout" title="Phone layout" onClick={onSwitchToPhone} className={cx(BAR_BUTTON, 'h-8 w-8')}>
+                    <Smartphone size={16} aria-hidden />
+                  </button>
+                )}
+                <button type="button" aria-label="Refresh" title="Refresh" disabled={loading} onClick={() => void load()} className={cx(BAR_BUTTON, 'h-8 w-8')}>
+                  <RotateCw size={16} className={cx(loading && 'animate-spin text-orange-500')} aria-hidden />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+              <Segmented tabs label="Dashboard sections" value={section} onChange={go} options={SECTIONS} />
+              <div className="flex max-w-full flex-wrap items-center gap-2">
+                {preset === 'custom' && (
+                  <div className="flex h-9 items-center gap-2 rounded-full bg-white/80 px-3 text-xs font-semibold text-slate-600 shadow-sm ring-1 ring-slate-900/5">
+                    <input
+                      type="date"
+                      aria-label="From date"
+                      value={range.from}
+                      max={range.to || todayKey}
+                      onChange={(e) => {
+                        const from = e.target.value;
+                        if (from) setRange((r) => ({ from, to: r.to < from ? from : r.to }));
+                      }}
+                      className="bg-transparent font-semibold text-slate-900 outline-none"
+                    />
+                    <span aria-hidden>to</span>
+                    <input
+                      type="date"
+                      aria-label="To date"
+                      value={range.to}
+                      min={range.from}
+                      max={todayKey}
+                      onChange={(e) => {
+                        const to = e.target.value;
+                        if (to) setRange((r) => ({ from: r.from > to ? to : r.from, to }));
+                      }}
+                      className="bg-transparent font-semibold text-slate-900 outline-none"
+                    />
+                  </div>
+                )}
+                <Segmented size="sm" label="Date range" value={preset} onChange={choose} options={PRESET_OPTIONS} />
+              </div>
             </div>
           </div>
+        </header>
 
-          <div className="flex items-center gap-2">
-            {onSwitchToPhone && (
-              <Button
-                icon={Smartphone}
-                variant="secondary"
-                onClick={onSwitchToPhone}
-                className="text-xs sm:text-sm font-semibold shadow-2xs border-orange-200 text-orange-600 hover:bg-orange-50"
-              >
-                Phone UI
-              </Button>
-            )}
-            <Button
-              icon={RotateCw}
-              variant="secondary"
-              loading={loading}
-              disabled={loading}
-              onClick={() => void load()}
-              className="text-xs sm:text-sm font-semibold shadow-2xs"
-            >
-              Refresh
-            </Button>
-          </div>
-        </div>
-
-        {/* Date Presets Segmented Pills */}
-        <div className="mt-3.5 flex flex-wrap items-center gap-2">
-          <div className="no-scrollbar flex overflow-x-auto rounded-control bg-fill p-1">
-            {(Object.keys(PRESET_LABELS) as Preset[]).map((p) => {
-              const active = preset === p;
-              return (
-                <button
-                  key={p}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => choose(p)}
-                  className={cx(
-                    'inline-flex h-8 shrink-0 items-center rounded-[8px] px-3 text-xs font-bold whitespace-nowrap transition-all cursor-pointer',
-                    active ? 'bg-surface text-ink shadow-sm ring-1 ring-line' : 'text-ink-2 hover:text-ink',
-                  )}
-                >
-                  {PRESET_LABELS[p]}
-                </button>
-              );
-            })}
-          </div>
-
-          {preset === 'custom' && (
-            <div className="flex shrink-0 items-center gap-2 rounded-control bg-surface px-2.5 py-1 ring-1 ring-line shadow-xs">
-              <span className="text-xs font-bold text-ink-2">From</span>
-              <input
-                type="date"
-                aria-label="From date"
-                value={range.from}
-                max={range.to || todayKey}
-                onChange={(e) => {
-                  if (e.target.value) {
-                    const newFrom = e.target.value;
-                    setRange((r) => ({
-                      from: newFrom,
-                      to: r.to < newFrom ? newFrom : r.to,
-                    }));
-                  }
-                }}
-                className={cx(inputClass, 'h-7 w-auto px-2 text-xs font-semibold')}
-              />
-              <span className="text-xs font-bold text-ink-3">to</span>
-              <input
-                type="date"
-                aria-label="To date"
-                value={range.to}
-                min={range.from}
-                max={todayKey}
-                onChange={(e) => {
-                  if (e.target.value) {
-                    const newTo = e.target.value;
-                    setRange((r) => ({
-                      from: r.from > newTo ? newTo : r.from,
-                      to: newTo,
-                    }));
-                  }
-                }}
-                className={cx(inputClass, 'h-7 w-auto px-2 text-xs font-semibold')}
-              />
+        {/* Content */}
+        <main className="relative mx-auto w-full max-w-7xl space-y-6 px-4 pt-6 pb-24 sm:px-6 md:pb-10 lg:px-8">
+          {error && (
+            <div role="alert" className="flex items-center gap-2.5 rounded-2xl bg-rose-500/12 px-4 py-3 text-sm font-medium text-rose-700 ring-1 ring-rose-500/15">
+              <CircleAlert size={18} aria-hidden /> {error}
             </div>
           )}
-        </div>
 
-        {/* Section Navigation Tabs */}
-        <div role="tablist" aria-label="Dashboard sections" className="mt-4 no-scrollbar flex gap-2 overflow-x-auto border-t border-line/70 pt-3">
-          {SECTIONS.map((s) => {
-            const active = section === s.value;
-            const Icon = s.icon;
-            return (
-              <button
-                key={s.value}
-                role="tab"
-                type="button"
-                aria-selected={active}
-                onClick={() => setSection(s.value)}
-                className={cx(
-                  'inline-flex items-center gap-2 rounded-control px-3.5 py-2 text-xs sm:text-sm font-bold whitespace-nowrap transition-all cursor-pointer',
-                  active
-                    ? 'bg-accent text-white shadow-xs'
-                    : 'text-ink-2 hover:bg-fill/60 hover:text-ink',
-                )}
-              >
-                <Icon size={15} aria-hidden />
-                <span>{s.label}</span>
-              </button>
-            );
-          })}
-        </div>
+          {section === 'credit' ? (
+            <CreditBook light />
+          ) : section === 'history' ? (
+            <OrderHistory from={range.from} to={range.to} onOpenOrder={onOpenOrder} />
+          ) : !data || !insights ? (
+            !error && (
+              <div className="frost flex h-72 items-center justify-center gap-2.5 rounded-[32px] text-slate-600">
+                <Loader2 size={22} className="animate-spin text-orange-500" aria-hidden />
+                <span className="text-sm font-medium">Loading sales…</span>
+              </div>
+            )
+          ) : section === 'overview' && readyOpen ? (
+            <ReadyMadeScreen data={data} rangeLabel={rangeLabel} onBack={() => showReadyMade(false)} />
+          ) : section === 'overview' ? (
+            <Overview data={data} peakHour={insights.hour} onOpenReadyMade={() => showReadyMade(true)} onOpenSection={go} />
+          ) : (
+            <MenuPerformance data={data} />
+          )}
+        </main>
       </div>
+    </div>
+  );
+}
 
-      {/* Main Content Body */}
-      <div className="space-y-5 px-4 pt-4 pb-24 sm:px-6 md:pb-8">
-        {error && (
-          <div role="alert" className="flex items-center gap-2 rounded-control bg-danger-tint px-4 py-3 text-sm font-medium text-danger">
-            <CircleAlert size={18} aria-hidden /> {error}
-          </div>
-        )}
+// --- Overview ----------------------------------------------------------------
 
-        {section === 'credit' ? (
-          <CreditBook light />
-        ) : section === 'history' ? (
-          <OrderHistory from={range.from} to={range.to} onOpenOrder={onOpenOrder} />
-        ) : !data || !insights ? (
-          !error && (
-            <div className="flex h-72 items-center justify-center gap-2 text-ink-2">
-              <Loader2 size={24} className="animate-spin text-accent" aria-hidden />
-              <span className="font-semibold">Loading cafe analytics...</span>
-            </div>
-          )
-        ) : section === 'overview' ? (
-          <Overview data={data} insights={insights} />
-        ) : (
-          <MenuPerformance data={data} />
-        )}
+/** One figure on a frosted tile. With `onClick` the whole tile is a button. */
+function Metric({
+  icon,
+  tint,
+  label,
+  value,
+  delta,
+  children,
+  onClick,
+  delay = 0,
+}: {
+  icon: LucideIcon;
+  tint: string;
+  label: string;
+  value: ReactNode;
+  delta?: ReactNode;
+  children?: ReactNode;
+  onClick?: () => void;
+  delay?: number;
+}) {
+  const body = (
+    <>
+      <span className="flex items-start justify-between gap-2">
+        <IconTile icon={icon} tint={tint} />
+        {delta}
+      </span>
+      <span className="mt-4 block">
+        <span className={cx(OVERLINE, 'block')}>{label}</span>
+        <span className="mt-1 block truncate text-[28px] leading-tight font-semibold tracking-[-0.03em] text-slate-900 tabular-nums">{value}</span>
+        {children && <span className="mt-1 block text-[13px] text-slate-600">{children}</span>}
+      </span>
+    </>
+  );
+  const cls = 'frost animate-card-rise flex min-w-0 flex-col justify-between rounded-[28px] p-5 text-left';
+  return onClick ? (
+    <button type="button" onClick={onClick} className={cx(cls, 'frost-lift active:scale-[0.98]')} style={{ animationDelay: `${delay}ms` }}>
+      {body}
+    </button>
+  ) : (
+    <div className={cls} style={{ animationDelay: `${delay}ms` }}>
+      {body}
+    </div>
+  );
+}
+
+/** A short fact with an icon: who, what or when did best. */
+function Insight({ icon, tint, label, title, children }: { icon: LucideIcon; tint: string; label: string; title: string; children: ReactNode }) {
+  return (
+    <div className="frost flex items-center gap-3.5 rounded-[24px] p-4">
+      <IconTile icon={icon} tint={tint} size="lg" />
+      <div className="min-w-0 flex-1">
+        <p className={OVERLINE}>{label}</p>
+        <p className="mt-0.5 truncate text-[15px] font-semibold text-slate-900" title={title}>
+          {title}
+        </p>
+        <div className="text-[13px] text-slate-600">{children}</div>
       </div>
     </div>
   );
 }
 
 /**
- * Modern Unified Bento Matrix:
- * 1. Revenue Spotlight Hero + 2 Companion Cards
- * 2. Cafe Intelligence Strip (Peak hour, star item, channel mix, star table)
- * 3. Interactive Chart with ₹ Revenue vs # Orders toggle
- * 4. Payment Modes + Table Leaderboard + Financial Audit
+ * The owner's first look:
+ * 1. Net revenue (with its trend line) and four key figures
+ * 2. Ready-made sales, which opens its own screen
+ * 3. Best hour, dish, channel and table
+ * 4. Sales through the day (or across the range)
+ * 5. How the money came in, and the audit figures
  */
 function Overview({
   data,
-  insights,
+  peakHour,
+  onOpenReadyMade,
+  onOpenSection,
 }: {
   data: Analytics;
-  insights: { hour: number; weekday: number; bestDay: { date: string; netPaise: number } };
+  peakHour: number;
+  onOpenReadyMade: () => void;
+  onOpenSection: (s: Section) => void;
 }) {
   const t = data.totals;
   const p = data.previous;
@@ -360,393 +347,234 @@ function Overview({
   const hasSales = t.paidCount > 0;
   const [chartMetric, setChartMetric] = useState<'revenue' | 'orders'>('revenue');
 
-  // Hourly range calculation
-  const active = data.byHour.map((h, i) => (h.count > 0 ? i : -1)).filter((i) => i >= 0);
-  const { lo: h0, hi: h1 } = hourWindow(active);
+  // Ready-made sales have their own card, so the headline figure leaves them out.
+  const net = t.netPaise - data.readyMade.revenuePaise;
+  const prevNet = p.netPaise - p.readyMadePaise;
 
-  // Chart datasets
-  const hourlyRevenueData = data.byHour.slice(h0, h1 + 1).map((h, i) => ({
-    label: hourLabel(h0 + i).replace(' ', '').toLowerCase(),
-    value: h.totalPaise,
-    tip: `${formatPaise(h.totalPaise)} · ${ordersCount(h.count)}`,
-  }));
+  // The hours the day's chart covers.
+  const { lo: h0, hi: h1 } = hourWindow(data.byHour.map((h, i) => (h.count > 0 ? i : -1)).filter((i) => i >= 0));
+  const hours = data.byHour.slice(h0, h1 + 1);
+  const hourName = (i: number) => hourLabel(h0 + i).replace(' ', '').toLowerCase();
 
-  const hourlyOrdersData = data.byHour.slice(h0, h1 + 1).map((h, i) => ({
-    label: hourLabel(h0 + i).replace(' ', '').toLowerCase(),
-    value: h.count,
-    tip: `${ordersCount(h.count)} · ${formatPaise(h.totalPaise)}`,
-  }));
+  const chartData = single
+    ? hours.map((h, i) => ({
+        label: hourName(i),
+        value: chartMetric === 'revenue' ? h.totalPaise : h.count,
+        tip: chartMetric === 'revenue' ? `${formatPaise(h.totalPaise)} · ${ordersCount(h.count)}` : `${ordersCount(h.count)} · ${formatPaise(h.totalPaise)}`,
+      }))
+    : data.byDay.map((d) => ({
+        label: shortDate(d.date),
+        value: chartMetric === 'revenue' ? d.netPaise : d.orders,
+        tip: chartMetric === 'revenue' ? `${formatPaise(d.netPaise)} · ${ordersCount(d.orders)}` : `${ordersCount(d.orders)} · ${formatPaise(d.netPaise)}`,
+      }));
 
-  const dailyRevenueData = data.byDay.map((d) => ({
-    label: shortDate(d.date),
-    value: d.netPaise,
-    tip: `${formatPaise(d.netPaise)} · ${ordersCount(d.orders)}`,
-  }));
+  const trend = single ? hours.map((h) => h.totalPaise) : data.byDay.map((d) => Math.max(0, d.netPaise));
+  const trendEnds = single ? [hourLabel(h0), hourLabel(h1)] : [shortDate(data.from), shortDate(data.to)];
 
-  const dailyOrdersData = data.byDay.map((d) => ({
-    label: shortDate(d.date),
-    value: d.orders,
-    tip: `${ordersCount(d.orders)} · ${formatPaise(d.netPaise)}`,
-  }));
-
-  const activeChartData = single
-    ? chartMetric === 'revenue'
-      ? hourlyRevenueData
-      : hourlyOrdersData
-    : chartMetric === 'revenue'
-      ? dailyRevenueData
-      : dailyOrdersData;
-
+  const paidShare = t.orderCount > 0 ? Math.min(100, Math.round((t.paidCount / t.orderCount) * 100)) : 100;
   const takeawayPct = Math.round((data.byType.TAKEAWAY.count / Math.max(1, t.paidCount)) * 100);
   const dineInPct = 100 - takeawayPct;
 
   return (
-    <div className="space-y-5">
-      {/* 1. Bento Executive Hero Matrix */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Left Hero Card: Revenue Spotlight (Col 1-7) - Solid Minimalist Dark Slate */}
-        <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-6 text-white shadow-md lg:col-span-7">
-          <div className="relative z-10 flex flex-col justify-between h-full">
-            <div>
-              <div className="flex items-center justify-between gap-3">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-bold uppercase tracking-wider text-rose-200 backdrop-blur-xs">
-                  <Sparkles size={12} className="text-amber-400" />
-                  Net Revenue
-                </span>
-                <Delta now={t.netPaise - data.readyMade.revenuePaise} before={p.netPaise - p.readyMadePaise} className="bg-white/95" />
-              </div>
-
-              <div className="mt-4">
-                <span className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight tabular-nums text-white">
-                  {formatPaise(t.netPaise - data.readyMade.revenuePaise)}
-                </span>
-                <p className="mt-1.5 text-xs sm:text-sm font-medium text-rose-200/80">
-                  {formatPaise(t.grossPaise)} gross sales (all items) &bull; ready-made sales are shown separately
-                </p>
-              </div>
+    <div className="space-y-6">
+      {/* 1. Net revenue + key figures */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <section aria-label="Net revenue" className="frost animate-card-rise relative overflow-hidden rounded-[32px] p-6 sm:p-8 lg:col-span-7">
+          <span aria-hidden className="pointer-events-none absolute -top-24 -right-16 h-72 w-72 rounded-full bg-orange-300/45 blur-3xl" />
+          <div className="relative flex h-full flex-col">
+            <div className="flex items-center justify-between gap-3">
+              <p className={OVERLINE}>Net revenue</p>
+              <Delta now={net} before={prevNet} />
             </div>
-
-            {/* Embedded Micro-Ledger Ribbon */}
-            <div className="mt-6 grid grid-cols-3 gap-2.5 rounded-control bg-white/5 p-3 backdrop-blur-xs border border-white/10">
-              <div>
-                <p className="text-[11px] font-semibold text-rose-200/70">Discounts</p>
-                <p className="text-sm font-bold tabular-nums text-white">{formatPaise(t.discountPaise)}</p>
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold text-rose-200/70">Tax Collected</p>
-                <p className="text-sm font-bold tabular-nums text-white">{formatPaise(t.taxPaise)}</p>
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold text-rose-200/70">Paid Orders</p>
-                <p className="text-sm font-bold tabular-nums text-white">{t.paidCount}</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Right Companion Card 1: Orders Fulfillment (Col 8-9) */}
-        <div className="flex flex-col justify-between rounded-card border border-line/70 bg-surface p-5 shadow-xs lg:col-span-3">
-          <div>
-            <div className="flex items-center justify-between">
-              <span className="flex h-10 w-10 items-center justify-center rounded-control bg-emerald-50 text-emerald-600 ring-1 ring-emerald-500/20">
-                <Receipt size={18} />
-              </span>
-              <Delta now={t.paidCount} before={p.paidCount} />
-            </div>
-            <p className="mt-3 text-xs font-bold uppercase tracking-wider text-ink-3">Orders Settled</p>
-            <p className="mt-1 text-3xl font-black tracking-tight tabular-nums text-ink">{t.paidCount}</p>
-          </div>
-
-          <div className="mt-4 pt-3 border-t border-line/60">
-            <div className="flex items-center justify-between text-xs font-semibold text-ink-2">
-              <span>Conversion</span>
-              <span className="text-emerald-700 font-bold">
-                {t.orderCount > 0 ? `${Math.round((t.paidCount / t.orderCount) * 100)}%` : '100%'}
-              </span>
-            </div>
-            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-fill">
-              <div
-                className="h-full rounded-full bg-emerald-500 transition-all duration-300"
-                style={{
-                  width: `${t.orderCount > 0 ? Math.min(100, Math.round((t.paidCount / t.orderCount) * 100)) : 100}%`,
-                }}
-              />
-            </div>
-            <p className="mt-1.5 text-[11px] text-ink-3">
-              {t.orderCount} placed &bull; {t.cancelledCount} cancelled
+            <p className="mt-3 text-5xl leading-none font-semibold tracking-[-0.04em] text-slate-900 sm:text-6xl">
+              <Money paise={net} />
             </p>
-          </div>
-        </div>
-
-        {/* Right Companion Card 2: Average Order Value & Basket (Col 10-12) */}
-        <div className="flex flex-col justify-between rounded-card border border-line/70 bg-surface p-5 shadow-xs lg:col-span-2">
-          <div>
-            <div className="flex items-center justify-between">
-              <span className="flex h-10 w-10 items-center justify-center rounded-control bg-blue-50 text-blue-600 ring-1 ring-blue-500/20">
-                <Banknote size={18} />
-              </span>
-              <Delta now={t.avgOrderPaise} before={p.avgOrderPaise} />
-            </div>
-            <p className="mt-3 text-xs font-bold uppercase tracking-wider text-ink-3">Avg Order Value</p>
-            <p className="mt-1 text-2xl font-black tracking-tight tabular-nums text-ink">{formatPaise(t.avgOrderPaise)}</p>
-          </div>
-
-          <div className="mt-4 pt-3 border-t border-line/60">
-            <div className="flex items-center justify-between text-xs font-semibold text-ink-2">
-              <span>Basket Size</span>
-              <span className="text-blue-700 font-bold">{t.itemsSold} items</span>
-            </div>
-            <p className="mt-1.5 text-[11px] text-ink-3">
-              {t.paidCount ? `${(t.itemsSold / t.paidCount).toFixed(1)} items / order` : '—'}
+            <p className="mt-3 text-sm leading-relaxed text-slate-600">
+              {formatPaise(t.grossPaise)} gross across all items &middot; ready-made sales are counted separately below
             </p>
+
+            {hasSales && (
+              <div className="mt-6">
+                <Spark values={trend} className="h-16 w-full" />
+                <div className="mt-1 flex justify-between text-[11px] font-medium text-slate-500">
+                  <span>{trendEnds[0]}</span>
+                  <span>{trendEnds[1]}</span>
+                </div>
+              </div>
+            )}
+
+            <dl className="mt-auto grid grid-cols-3 gap-3 pt-6">
+              {[
+                ['Discounts', formatPaise(t.discountPaise)],
+                ['Tax collected', formatPaise(t.taxPaise)],
+                ['Refunds', formatPaise(t.refundPaise)],
+              ].map(([label, value]) => (
+                <div key={label} className="frost-inset min-w-0 rounded-2xl px-4 py-3">
+                  <dt className="truncate text-xs font-medium text-slate-600">{label}</dt>
+                  <dd className="mt-0.5 truncate text-base font-semibold text-slate-900 tabular-nums">{value}</dd>
+                </div>
+              ))}
+            </dl>
           </div>
+        </section>
+
+        <div className="grid grid-cols-2 gap-5 lg:col-span-5">
+          <Metric icon={Receipt} tint="bg-emerald-500/12 text-emerald-600" label="Orders paid" value={<Count value={t.paidCount} />} delta={<Delta now={t.paidCount} before={p.paidCount} />} delay={60}>
+            <span className="mt-1.5 mb-1.5 block h-1.5 overflow-hidden rounded-full bg-slate-900/[0.07]">
+              <span className="block h-full rounded-full bg-emerald-500 transition-all duration-500" style={{ width: `${paidShare}%` }} />
+            </span>
+            {t.orderCount} placed &middot; {t.cancelledCount} cancelled
+          </Metric>
+          <Metric icon={Banknote} tint="bg-sky-500/12 text-sky-600" label="Average order" value={<Money paise={t.avgOrderPaise} />} delta={<Delta now={t.avgOrderPaise} before={p.avgOrderPaise} />} delay={120}>
+            Per paid order
+          </Metric>
+          <Metric icon={ShoppingBasket} tint="bg-orange-500/12 text-orange-600" label="Items sold" value={<Count value={t.itemsSold} />} delay={180}>
+            {t.paidCount ? `${(t.itemsSold / t.paidCount).toFixed(1)} items per order` : 'No paid orders yet'}
+          </Metric>
+          <Metric
+            icon={HandCoins}
+            tint="bg-amber-500/15 text-amber-600"
+            label="Credit owed"
+            value={<Money paise={data.credit.outstandingPaise} />}
+            onClick={() => onOpenSection('credit')}
+            delay={240}
+          >
+            {data.credit.owingCustomers > 0 ? `${data.credit.owingCustomers} ${data.credit.owingCustomers === 1 ? 'customer' : 'customers'} · open credit book` : 'Nobody owes · open credit book'}
+          </Metric>
         </div>
       </div>
 
-      {/* Ready-made items (cold drinks, cakes...): their own figure, not part of net revenue above */}
-      {data.readyMade.quantity > 0 && (
-        <div className="rounded-card border border-line/70 bg-surface p-5 shadow-xs">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-ink-3">Ready-made sales</p>
-              <p className="mt-1 text-2xl font-black tracking-tight tabular-nums text-ink">{formatPaise(data.readyMade.revenuePaise)}</p>
-            </div>
-            <p className="text-xs font-medium text-ink-2">{data.readyMade.quantity} sold &bull; not included in net revenue</p>
-          </div>
-          <ul className="mt-3 grid gap-x-8 sm:grid-cols-2">
-            {data.readyMade.items.map((i) => (
-              <li key={i.name} className="flex items-center justify-between gap-3 border-t border-line/60 py-2 text-sm">
-                <span className="min-w-0 truncate font-semibold text-ink">{i.name}</span>
-                <span className="shrink-0 tabular-nums text-ink-2">
-                  {i.quantity} × &bull; <span className="font-bold text-ink">{formatPaise(i.revenuePaise)}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {/* 2. Ready-made items (cold drinks, cakes...): their own figure, not part of net revenue above. Opens the full screen. */}
+      <ReadyMadeCard data={data.readyMade} previousPaise={p.readyMadePaise} onOpen={onOpenReadyMade} />
 
-      {/* 2. Cafe Live Intelligence Strip (Replaces the 4 disjointed mini-cards) */}
+      {/* 3. Best of the period */}
       {hasSales && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {/* Peak Trading Window */}
-          <div className="flex items-center gap-3.5 rounded-card border border-line/70 bg-surface p-4 shadow-xs">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-amber-50 text-amber-600 ring-1 ring-amber-500/20">
-              <Clock size={20} />
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
+          <Insight icon={Clock} tint="bg-amber-500/15 text-amber-600" label="Busiest hour" title={`${hourLabel(peakHour)} – ${hourLabel((peakHour + 1) % 24)}`}>
+            {ordersCount(data.byHour[peakHour].count)} &middot; {formatPaise(data.byHour[peakHour].totalPaise)}
+          </Insight>
+          <Insight icon={Crown} tint="bg-orange-500/12 text-orange-600" label="Star dish" title={data.topItems[0]?.name ?? '—'}>
+            {data.topItems[0] ? `${data.topItems[0].quantity} sold · ${formatPaise(data.topItems[0].revenuePaise)}` : 'Nothing sold yet'}
+          </Insight>
+          <Insight icon={Package} tint="bg-violet-500/12 text-violet-600" label="Dine-in vs packing" title={`${dineInPct}% dine-in`}>
+            <span className="mt-1 mb-1 flex h-1.5 gap-0.5 overflow-hidden rounded-full" aria-hidden>
+              <span className="h-full rounded-full bg-violet-500" style={{ width: `${dineInPct}%` }} />
+              <span className="h-full rounded-full bg-amber-400" style={{ width: `${takeawayPct}%` }} />
             </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-ink-3">Peak Trading Hour</p>
-              <p className="truncate text-sm font-bold text-ink">
-                {hourLabel(insights.hour)} &ndash; {hourLabel((insights.hour + 1) % 24)}
-              </p>
-              <p className="text-xs font-medium text-ink-2">
-                {ordersCount(data.byHour[insights.hour].count)} &bull; {formatPaise(data.byHour[insights.hour].totalPaise)}
-              </p>
-            </div>
-          </div>
-
-          {/* Best Selling Dish */}
-          <div className="flex items-center gap-3.5 rounded-card border border-line/70 bg-surface p-4 shadow-xs">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-rose-50 text-rose-700 ring-1 ring-rose-500/20">
-              <Crown size={20} className="text-amber-500" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-ink-3">Star Dish</p>
-              <p className="truncate text-sm font-bold text-ink" title={data.topItems[0]?.name}>
-                {data.topItems[0]?.name ?? '—'}
-              </p>
-              <p className="text-xs font-medium text-ink-2">
-                {data.topItems[0] ? `${data.topItems[0].quantity} sold · ${formatPaise(data.topItems[0].revenuePaise)}` : '—'}
-              </p>
-            </div>
-          </div>
-
-          {/* Dining Channel Mix */}
-          <div className="flex items-center gap-3.5 rounded-card border border-line/70 bg-surface p-4 shadow-xs">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-purple-50 text-purple-600 ring-1 ring-purple-500/20">
-              <Package size={20} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-ink-3">Channel Mix</p>
-                <span className="text-xs font-bold text-ink">{dineInPct}% Dine-in</span>
-              </div>
-              <div className="mt-1 flex h-2 w-full overflow-hidden rounded-full bg-fill">
-                <div style={{ width: `${dineInPct}%` }} className="bg-purple-600 h-full" title={`Dine-in: ${dineInPct}%`} />
-                <div style={{ width: `${takeawayPct}%` }} className="bg-amber-500 h-full" title={`Packing: ${takeawayPct}%`} />
-              </div>
-              <p className="mt-1 text-xs font-medium text-ink-2">
-                {data.byType.DINE_IN.count} dine-in &bull; {data.byType.TAKEAWAY.count} packing
-              </p>
-            </div>
-          </div>
-
-          {/* Star Dining Table */}
-          <div className="flex items-center gap-3.5 rounded-card border border-line/70 bg-surface p-4 shadow-xs">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-emerald-50 text-emerald-600 ring-1 ring-emerald-500/20">
-              <UtensilsCrossed size={20} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-ink-3">Top Grossing Table</p>
-              <p className="truncate text-sm font-bold text-ink">
-                {data.byTable[0] ? `Table ${data.byTable[0].table}` : 'No table orders'}
-              </p>
-              <p className="text-xs font-medium text-ink-2">
-                {data.byTable[0] ? `${formatPaise(data.byTable[0].totalPaise)} · ${ordersCount(data.byTable[0].count)}` : '—'}
-              </p>
-            </div>
-          </div>
+            {data.byType.DINE_IN.count} dine-in &middot; {data.byType.TAKEAWAY.count} packing
+          </Insight>
+          <Insight icon={UtensilsCrossed} tint="bg-emerald-500/12 text-emerald-600" label="Top table" title={data.byTable[0] ? `Table ${data.byTable[0].table}` : 'No table orders'}>
+            {data.byTable[0] ? `${formatPaise(data.byTable[0].totalPaise)} · ${ordersCount(data.byTable[0].count)}` : 'Dine-in orders show here'}
+          </Insight>
         </div>
       )}
 
-      {/* 3. Interactive Main Chart: Hourly Sales Velocity / Daily Revenue Trend */}
+      {/* 4. Sales through the day, or across the range */}
       <Card
-        title={single ? 'Sales Velocity by Hour' : 'Revenue Trend'}
-        subtitle={single ? 'Performance by time of day' : 'Net sales per day over time'}
+        title={single ? 'Sales by hour' : 'Sales by day'}
+        subtitle={single ? 'When the money came in today' : 'Net sales for each day in the range'}
         action={
-          <div className="flex items-center rounded-control bg-fill p-0.5">
-            <button
-              type="button"
-              onClick={() => setChartMetric('revenue')}
-              className={cx(
-                'rounded-[6px] px-2.5 py-1 text-xs font-bold transition-all cursor-pointer',
-                chartMetric === 'revenue' ? 'bg-surface text-ink shadow-2xs' : 'text-ink-2 hover:text-ink',
-              )}
-            >
-              ₹ Revenue
-            </button>
-            <button
-              type="button"
-              onClick={() => setChartMetric('orders')}
-              className={cx(
-                'rounded-[6px] px-2.5 py-1 text-xs font-bold transition-all cursor-pointer',
-                chartMetric === 'orders' ? 'bg-surface text-ink shadow-2xs' : 'text-ink-2 hover:text-ink',
-              )}
-            >
-              # Orders
-            </button>
-          </div>
+          <Segmented
+            size="sm"
+            label="Chart shows"
+            value={chartMetric}
+            onChange={setChartMetric}
+            options={[
+              { value: 'revenue', label: '₹ Revenue' },
+              { value: 'orders', label: '# Orders' },
+            ]}
+          />
         }
       >
         {hasSales ? (
           <Columns
-            data={activeChartData}
+            data={chartData}
             format={chartMetric === 'revenue' ? compactRupees : (v) => String(Math.round(v))}
-            labelEvery={single ? 2 : Math.max(1, Math.ceil(activeChartData.length / 10))}
+            labelEvery={single ? 2 : Math.max(1, Math.ceil(chartData.length / 10))}
             highlightMax
-            barColor={chartMetric === 'revenue' ? SERIES[0] : SERIES[1]}
+            height={220}
+            barColor={chartMetric === 'revenue' ? ORANGE : BLUE}
           />
         ) : (
-          <p className="py-12 text-center text-sm font-medium text-ink-2">No sales recorded for this period yet.</p>
+          <p className="py-14 text-center text-sm text-slate-600">No sales in this period yet.</p>
         )}
       </Card>
 
-      {/* 4. Operations & Channel Distribution Bento */}
+      {/* 5. How the money came in */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* Payment Methods */}
-        <Card title="Payment Methods & Cash Flow" subtitle="Breakdown of collection channels">
+        <Card title="Payment methods" subtitle="How customers paid">
           <Split
             parts={[
-              { label: 'UPI (QR / Digital)', value: data.byMethod.UPI_MANUAL.totalPaise, color: SERIES[1], count: data.byMethod.UPI_MANUAL.count },
-              { label: 'Cash', value: data.byMethod.CASH.totalPaise, color: SERIES[2], count: data.byMethod.CASH.count },
-              { label: 'Card / Terminal', value: data.byMethod.TERMINAL.totalPaise, color: SERIES[4], count: data.byMethod.TERMINAL.count },
+              { label: 'UPI', value: data.byMethod.UPI_MANUAL.totalPaise, color: BLUE, count: data.byMethod.UPI_MANUAL.count },
+              { label: 'Cash', value: data.byMethod.CASH.totalPaise, color: GREEN, count: data.byMethod.CASH.count },
+              { label: 'Card / terminal', value: data.byMethod.TERMINAL.totalPaise, color: VIOLET, count: data.byMethod.TERMINAL.count },
+              { label: 'Credit (pay later)', value: data.byMethod.CREDIT.totalPaise, color: AMBER, count: data.byMethod.CREDIT.count },
             ]}
           />
         </Card>
 
-        {/* Order Fulfillment Types */}
-        <Card title="Dine-in vs Packing" subtitle="Dining channel proportion">
+        <Card title="Dine-in vs packing" subtitle="Where the orders were eaten">
           <Split
             parts={[
-              { label: 'Dine-in', value: data.byType.DINE_IN.totalPaise, color: SERIES[4], count: data.byType.DINE_IN.count },
-              { label: 'Takeaway / Packing', value: data.byType.TAKEAWAY.totalPaise, color: SERIES[3], count: data.byType.TAKEAWAY.count },
+              { label: 'Dine-in', value: data.byType.DINE_IN.totalPaise, color: VIOLET, count: data.byType.DINE_IN.count },
+              { label: 'Packing', value: data.byType.TAKEAWAY.totalPaise, color: AMBER, count: data.byType.TAKEAWAY.count },
             ]}
           />
         </Card>
 
-        {/* Dine-in Table Leaderboard */}
-        <Card title="Table Turnover Leaderboard" subtitle="Dine-in revenue generated by each table">
+        <Card title="Tables" subtitle="Dine-in sales for each table">
           <RankBars
-            data={data.byTable.map((x) => ({
-              label: `Table ${x.table}`,
-              value: x.totalPaise,
-              valueLabel: formatPaise(x.totalPaise),
-              sub: ordersCount(x.count),
-            }))}
-            color={SERIES[4]}
-            empty="No dine-in orders with tables recorded yet."
+            data={data.byTable.map((x) => ({ label: `Table ${x.table}`, value: x.totalPaise, valueLabel: formatPaise(x.totalPaise), sub: ordersCount(x.count) }))}
+            color={VIOLET}
+            empty="No dine-in orders with a table yet."
           />
         </Card>
 
-        {/* Financial Audit & Ledger */}
-        <Card title="Financial Audit & Taxes" subtitle="Reconciliation summary">
-          <dl className="divide-y divide-line/60 text-sm">
-            {[
-              { icon: TrendingUp, label: 'Gross Revenue', value: formatPaise(t.grossPaise), tone: 'ink' },
-              { icon: Percent, label: 'Discounts Given', value: formatPaise(t.discountPaise), tone: 'ink-2' },
-              { icon: ReceiptText, label: 'Tax Collected (GST)', value: formatPaise(t.taxPaise), tone: 'ink-2' },
-              { icon: RotateCcw, label: 'Cancelled Orders', value: String(t.cancelledCount), tone: t.cancelledCount > 0 ? 'rose' : 'ink-2' },
-            ].map(({ icon: Icon, label, value, tone }) => (
-              <div key={label} className="flex items-center justify-between py-2.5 first:pt-0 last:pb-0">
-                <div className="flex items-center gap-2.5">
-                  <Icon size={16} className="text-ink-3" aria-hidden />
-                  <span className="font-medium text-ink-2">{label}</span>
-                </div>
-                <span
-                  className={cx(
-                    'font-bold tabular-nums',
-                    tone === 'rose' ? 'text-rose-600' : 'text-ink',
-                  )}
-                >
-                  {value}
-                </span>
+        <Card title="Audit" subtitle="Figures to reconcile against the till">
+          <dl className="space-y-1 text-sm">
+            {(
+              [
+                [TrendingUp, 'Gross sales', formatPaise(t.grossPaise), false],
+                [Percent, 'Discounts given', formatPaise(t.discountPaise), false],
+                [ReceiptText, 'Tax collected (GST)', formatPaise(t.taxPaise), false],
+                [RotateCcw, 'Cancelled orders', String(t.cancelledCount), t.cancelledCount > 0],
+              ] as const
+            ).map(([Icon, label, value, warn]) => (
+              <div key={label} className="flex items-center justify-between gap-3 rounded-2xl px-2.5 py-2.5 transition-colors hover:bg-white/60">
+                <dt className="flex items-center gap-2.5 text-slate-600">
+                  <Icon size={16} className="text-slate-400" aria-hidden />
+                  {label}
+                </dt>
+                <dd className={cx('font-semibold tabular-nums', warn ? 'text-rose-600' : 'text-slate-900')}>{value}</dd>
               </div>
             ))}
           </dl>
         </Card>
       </div>
 
-      <p className="text-xs text-ink-3 text-center sm:text-left">
-        * Analytics update in real time with completed payments and verified order closures.
-      </p>
+      <p className="text-center text-xs text-slate-500">Figures follow completed payments as they happen. Ready-made sales are shown on their own and are not part of net revenue.</p>
     </div>
   );
 }
 
-/**
- * Menu Performance Section
- */
+// --- Menu --------------------------------------------------------------------
+
 function MenuPerformance({ data }: { data: Analytics }) {
   const totalRevenue = data.byCategory.reduce((s, c) => s + c.revenuePaise, 0) || 1;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="grid gap-5 lg:grid-cols-2">
-        {/* Best Sellers */}
-        <Card
-          title="Best Sellers"
-          subtitle="Top performing dishes by quantity ordered"
-          action={
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-amber-300">
-              <Crown size={12} /> Top Rank
-            </span>
-          }
-        >
+        <Card title="Best sellers" subtitle="Dishes ordered most, by quantity">
           <RankBars
-            data={data.topItems.map((i) => ({
-              label: i.name,
-              value: i.quantity,
-              valueLabel: `${i.quantity} sold`,
-              sub: formatPaise(i.revenuePaise),
-            }))}
-            color={SERIES[0]}
+            data={data.topItems.map((i) => ({ label: i.name, value: i.quantity, valueLabel: `${i.quantity} sold`, sub: formatPaise(i.revenuePaise) }))}
+            color={ORANGE}
             empty="No items sold in this period."
           />
         </Card>
 
-        {/* Category Share & Slow Movers */}
         <div className="space-y-5">
-          <Card title="Sales by Category" subtitle="Revenue share per food & beverage category">
+          <Card title="Sales by category" subtitle="Share of item sales for each menu category">
             <RankBars
               data={data.byCategory.slice(0, 8).map((c) => ({
                 label: c.category,
@@ -754,29 +582,22 @@ function MenuPerformance({ data }: { data: Analytics }) {
                 valueLabel: formatPaise(c.revenuePaise),
                 sub: `${Math.round((c.revenuePaise / totalRevenue) * 100)}% · ${c.quantity} sold`,
               }))}
-              color={SERIES[1]}
+              color={BLUE}
               empty="No items sold in this period."
             />
           </Card>
 
-          <Card title="Slow Movers" subtitle="Dishes sold least — consider specials or promos">
+          <Card title="Slow movers" subtitle="Sold least: candidates for a special or a promo">
             <RankBars
-              data={data.slowItems.map((i) => ({
-                label: i.name,
-                value: i.quantity,
-                valueLabel: `${i.quantity} sold`,
-                sub: formatPaise(i.revenuePaise),
-              }))}
-              color={SERIES[3]}
+              data={data.slowItems.map((i) => ({ label: i.name, value: i.quantity, valueLabel: `${i.quantity} sold`, sub: formatPaise(i.revenuePaise) }))}
+              color={AMBER}
               empty="No items sold in this period."
             />
           </Card>
         </div>
       </div>
 
-      <p className="text-xs text-ink-3">
-        * Figures reflect historical sales at the actual sale price.
-      </p>
+      <p className="text-center text-xs text-slate-500">Item figures use the price at the time of sale and leave out ready-made items.</p>
     </div>
   );
 }

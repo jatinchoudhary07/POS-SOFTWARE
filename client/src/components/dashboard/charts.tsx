@@ -39,12 +39,8 @@ export function Delta({ now, before, className }: { now: number; before: number;
     <span
       title="Compared with the previous period of the same length"
       className={cx(
-        'inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums shadow-2xs',
-        flat
-          ? 'bg-fill text-ink-2'
-          : up
-            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 ring-1 ring-emerald-500/10'
-            : 'bg-rose-50 text-rose-700 border border-rose-200/80 ring-1 ring-rose-500/10',
+        'inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums',
+        flat ? 'bg-slate-900/[0.06] text-slate-600' : up ? 'bg-emerald-500/12 text-emerald-700' : 'bg-rose-500/12 text-rose-700',
         className,
       )}
     >
@@ -70,15 +66,15 @@ export function Card({
   return (
     <section
       className={cx(
-        'rounded-card border border-line/70 bg-surface p-5 shadow-xs transition-shadow hover:shadow-card',
+        'frost rounded-[28px] p-5 sm:p-6',
         className,
       )}
       aria-label={title}
     >
-      <div className="mb-4 flex items-start justify-between gap-3">
+      <div className="mb-5 flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-base font-bold tracking-tight text-ink">{title}</h3>
-          {subtitle && <p className="mt-0.5 text-xs font-medium text-ink-2">{subtitle}</p>}
+          <h3 className="text-[17px] font-semibold tracking-tight text-slate-900">{title}</h3>
+          {subtitle && <p className="mt-0.5 text-[13px] text-slate-600">{subtitle}</p>}
         </div>
         {action && <div className="shrink-0">{action}</div>}
       </div>
@@ -137,7 +133,7 @@ export function Columns({
         {/* Subtle Horizontal Gridlines */}
         <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-col justify-between" style={{ height }} aria-hidden>
           {ticks.map((t) => (
-            <div key={t} className={cx('h-px w-full', t === 0 ? 'bg-line-strong' : 'bg-line/50 border-t border-dashed border-line/60')} />
+            <div key={t} className={cx('h-px w-full', t === 0 ? 'bg-slate-900/15' : 'border-t border-dashed border-slate-900/10')} />
           ))}
         </div>
 
@@ -167,7 +163,7 @@ export function Columns({
 
                 {/* The Bar */}
                 <div
-                  className="w-full max-w-[28px] rounded-t-[5px] transition-all duration-150"
+                  className="w-full max-w-[26px] origin-bottom animate-bar-rise rounded-full transition-[opacity,box-shadow] duration-150"
                   style={{
                     height: `${pct}%`,
                     minHeight: d.value > 0 ? 4 : 0,
@@ -184,7 +180,7 @@ export function Columns({
                 {/* Floating Tooltip */}
                 {isHovered && (
                   <div
-                    className="pointer-events-none absolute bottom-full z-20 mb-2 rounded-control bg-ink px-3 py-2 text-xs whitespace-nowrap text-white shadow-raised animate-fade"
+                    className="pointer-events-none absolute bottom-full z-20 mb-2 rounded-2xl bg-slate-900/90 px-3 py-2 text-xs whitespace-nowrap text-white shadow-[0_12px_28px_-8px_rgba(15,23,42,0.5)] backdrop-blur-md animate-fade"
                     style={{
                       left: i > data.length * 0.75 ? 'auto' : '50%',
                       right: i > data.length * 0.75 ? 0 : 'auto',
@@ -192,7 +188,7 @@ export function Columns({
                     }}
                   >
                     <span className="block font-bold text-white/90">{d.label}</span>
-                    <span className="mt-0.5 block font-mono font-semibold text-accent-tint">{d.tip}</span>
+                    <span className="mt-0.5 block font-semibold text-orange-200 tabular-nums">{d.tip}</span>
                   </div>
                 )}
               </div>
@@ -244,7 +240,7 @@ export function RankBars({
         const isThird = i === 2;
 
         return (
-          <li key={d.label + i} className="group rounded-control p-1.5 transition-colors hover:bg-fill/40">
+          <li key={d.label + i} className="group rounded-2xl p-1.5 transition-colors hover:bg-white/60">
             <div className="mb-1.5 flex items-center gap-2.5 text-sm">
               <span
                 className={cx(
@@ -255,7 +251,7 @@ export function RankBars({
                       ? 'bg-slate-100 text-slate-700 ring-1 ring-slate-300'
                       : isThird
                         ? 'bg-orange-100 text-orange-800 ring-1 ring-orange-300'
-                        : 'bg-fill text-ink-3',
+                        : 'bg-slate-900/[0.06] text-slate-500',
                 )}
               >
                 {i + 1}
@@ -267,7 +263,7 @@ export function RankBars({
             </div>
 
             <div className="flex items-center gap-3 pl-7">
-              <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-fill">
+              <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-slate-900/[0.07]">
                 <div
                   className="h-full rounded-full transition-all duration-300"
                   style={{
@@ -302,14 +298,14 @@ export function Split({ parts, money = true }: { parts: Part[]; money?: boolean 
     <div className="space-y-4">
       {/* Visual Multi-Segment Bar */}
       <div
-        className="flex h-3.5 w-full gap-1 overflow-hidden rounded-full bg-fill p-0.5 shadow-2xs"
+        className="flex h-3 w-full gap-1 overflow-hidden rounded-full bg-slate-900/[0.07]"
         role="img"
         aria-label={parts.map((p) => `${p.label} ${Math.round((p.value / total) * 100)}%`).join(', ')}
       >
         {shown.map((p) => (
           <div
             key={p.label}
-            className="h-full first:rounded-l-full last:rounded-r-full transition-all duration-300"
+            className="h-full rounded-full transition-all duration-300"
             style={{ width: `${(p.value / total) * 100}%`, background: p.color }}
           />
         ))}
@@ -322,7 +318,7 @@ export function Split({ parts, money = true }: { parts: Part[]; money?: boolean 
           return (
             <li
               key={p.label}
-              className="flex items-center justify-between gap-3 rounded-control px-2.5 py-1.5 transition-colors hover:bg-fill/50"
+              className="flex items-center justify-between gap-3 rounded-2xl px-2.5 py-1.5 transition-colors hover:bg-white/60"
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="h-3 w-3 shrink-0 rounded-[4px] shadow-2xs" style={{ background: p.color }} aria-hidden />
@@ -335,7 +331,7 @@ export function Split({ parts, money = true }: { parts: Part[]; money?: boolean 
                 <span className="font-bold tabular-nums text-ink text-sm">
                   {money ? formatPaise(p.value) : p.value}
                 </span>
-                <span className="min-w-10 rounded-full bg-fill px-2 py-0.5 text-right text-xs font-semibold tabular-nums text-ink-2">
+                <span className="min-w-10 rounded-full bg-slate-900/[0.06] px-2 py-0.5 text-right text-xs font-semibold tabular-nums text-slate-600">
                   {pct}%
                 </span>
               </div>

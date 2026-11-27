@@ -122,6 +122,8 @@ export const saveTablesSchema = z
   })
   .strict();
 
+export const moveTableSchema = z.object({ toTableId: z.number().int().positive() }).strict();
+
 export const createTableSchema = z
   .object({
     name: z.string().trim().min(1, 'A table name cannot be empty').max(20, 'Table names are at most 20 characters'),
