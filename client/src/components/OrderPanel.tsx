@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type Dispatch } from 'react';
 import { api } from '../api/client';
-import type { TableDetailDTO, TableTileDTO } from '../api/types';
+import { isFullOrder, type TableDetailDTO, type TableTileDTO } from '../api/types';
 import { cx } from '../lib/cx';
 import { formatPaise } from '../lib/money';
 import { formatClock } from '../lib/time';
@@ -47,6 +47,7 @@ import { useReceiptPrinter } from './ReceiptPrinter';
 import { Button, IconButton } from './ui/Button';
 import { PackTag } from './ui/PackTag';
 import { StatusBadge } from './ui/StatusBadge';
+import { orderStages } from '../state/orders';
 import { useToast } from './ui/Toast';
 
 // Matching icons for line items
@@ -166,7 +167,7 @@ export function OrderPanel({
   onBackToTables,
 }: Props) {
   const toast = useToast();
-  const { subscribe } = useLiveOrders();
+  const { subscribe, orders: liveOrders } = useLiveOrders();
   const { print: printReceipt, printing } = useReceiptPrinter();
   const watchedTableId = cart.orderType === 'DINE_IN' ? (cart.tableId ?? null) : null;
   // The table's running orders. The last answer for each table is remembered, so reopening a table shows its bill at
@@ -210,7 +211,11 @@ export function OrderPanel({
   const phoneBad = phoneProblem(cart) !== null;
 
   const existingOrders = tableDetail?.orders ?? [];
-  const existingSubtotal = existingOrders.reduce((sum, o) => sum + o.subtotalPaise, 0);
+  // Adding to a packing order that was already sent: what is on it now is shown above the new items.
+  const addTo = cart.orderType === 'TAKEAWAY' ? (cart.addTo ?? null) : null;
+  const found = addTo ? liveOrders.get(addTo.orderId) : undefined;
+  const addToOrder = found && isFullOrder(found) ? found : null;
+  const existingSubtotal = addToOrder ? addToOrder.subtotalPaise : existingOrders.reduce((sum, o) => sum + o.subtotalPaise, 0);
   const runningGrandTotal = existingSubtotal + newDraftTotal;
 
   const [confirmClear, setConfirmClear] = useState(false);
@@ -253,7 +258,7 @@ export function OrderPanel({
             <span className="text-xs font-semibold text-slate-400">
               {cart.orderType === 'DINE_IN' && cart.tableNumber
                 ? `Table ${cart.tableNumber}`
-                : `Order #${cart.requestId.substring(0, 6)}`}
+                : `Order #${addTo ? addTo.orderNumber : cart.requestId.substring(0, 6)}`}
             </span>
             {count > 0 && (
               <span className="rounded-full bg-[#ffede3] text-[#ff8548] font-bold text-xs px-2 py-0.5">
@@ -264,7 +269,17 @@ export function OrderPanel({
         </div>
 
         {/* Order Mode Badge: Fixed Mode (no toggle between dine in and pickup) */}
-        {cart.orderType === 'TAKEAWAY' ? (
+        {addTo ? (
+          <div className="mt-3.5 flex items-center justify-between gap-2 rounded-full bg-[#ff8548] py-1.5 pl-3.5 pr-1.5 text-xs font-bold text-white shadow-2xs">
+            <span className="flex min-w-0 items-center gap-2">
+              <Package size={14} className="shrink-0" />
+              <span className="truncate">Adding to #{addTo.orderNumber}</span>
+            </span>
+            <button type="button" onClick={() => dispatch({ type: 'reset' })} className="rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-[#ff8548] active:scale-95">
+              Cancel
+            </button>
+          </div>
+        ) : cart.orderType === 'TAKEAWAY' ? (
           <div className="mt-3.5 flex items-center justify-between rounded-full bg-[#ffede3] px-3.5 py-2 text-xs font-bold text-[#ff8548] border border-[#ff8548]/25 shadow-2xs">
             <div className="flex items-center gap-2">
               <Package size={14} />
@@ -312,7 +327,7 @@ export function OrderPanel({
                 <option value="">Select table for dining...</option>
                 {diningTables.map((t) => (
                   <option key={t.id} value={String(t.id)}>
-                    {t.name}{t.capacity ? ` (${t.capacity} seats)` : ''} — {t.status === 'OCCUPIED' ? `Occupied (${t.activeOrderCount} KOT)` : 'Available'}
+                    {t.name}{t.capacity ? ` (${t.capacity} seats)` : ''} — {t.status === 'OCCUPIED' ? `Occupied (${t.activeOrderCount} KOT)` : t.partyHostId != null ? 'Party booked' : 'Available'}
                   </option>
                 ))}
               </select>
@@ -406,6 +421,41 @@ export function OrderPanel({
               </div>
             )}
           </div>
+        ) : addToOrder ? (
+          <div className="space-y-3 p-4">
+            <div className="rounded-[16px] border border-slate-200/80 bg-slate-50/70 p-3 text-xs shadow-2xs">
+              <div className="mb-2 flex items-center justify-between border-b border-slate-200/60 pb-2">
+                <span className="font-bold text-slate-700">Already on this order</span>
+                <span className="flex gap-1">
+                  {orderStages(addToOrder).map((s) => (
+                    <StatusBadge key={s} status={s} />
+                  ))}
+                </span>
+              </div>
+              <ul className="space-y-1">
+                {addToOrder.items.map((i) => (
+                  <li key={i.id} className="flex items-baseline justify-between text-slate-700">
+                    <span className="truncate pr-2">
+                      <strong className="mr-1 font-bold text-slate-900">{i.quantity}&times;</strong> {i.itemName}
+                    </span>
+                    <span className="shrink-0 font-semibold text-slate-900">{formatPaise(i.lineTotalPaise)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            {cart.lines.length > 0 ? (
+              <div className="rounded-[18px] border-2 border-dashed border-[#ff8548]/50 bg-[#fff9f5] p-3 shadow-2xs">
+                <span className="block border-b border-[#ff8548]/20 pb-2 text-xs font-bold uppercase tracking-wide text-[#ff8548]">New items</span>
+                <ul className="divide-y divide-slate-100">
+                  {cart.lines.map((l) => (
+                    <LineRow key={l.menuItemId} line={l} dispatch={dispatch} />
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <div className="rounded-[14px] border border-dashed border-slate-200 bg-slate-50/50 p-3 text-center text-xs text-slate-400">+ Select items from the menu to add to this order</div>
+            )}
+          </div>
         ) : cart.lines.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center text-slate-400">
             <span className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400">
@@ -460,7 +510,7 @@ export function OrderPanel({
         )}
 
         {/* Optional customer details: small labels above the fields keep the fields themselves clean */}
-        <div className="grid grid-cols-2 gap-2">
+        <div className={cx('grid grid-cols-2 gap-2', addTo && 'hidden')}>
           <label className="block min-w-0">
             <span className="mb-1 block pl-1.5 text-[10px] font-semibold tracking-wide text-slate-400">Customer name · optional</span>
             <input
@@ -522,7 +572,7 @@ export function OrderPanel({
           <div className="flex items-baseline justify-between border-t border-slate-200/80 pt-2 text-slate-900">
             <span className="text-sm font-bold">Total</span>
             <span className="text-xl font-extrabold text-slate-900 tabular-nums">
-              {formatPaise(runningGrandTotal > 0 && existingOrders.length > 0 ? runningGrandTotal : newDraftTotal)}
+              {formatPaise(runningGrandTotal > 0 && (existingOrders.length > 0 || addToOrder) ? runningGrandTotal : newDraftTotal)}
             </span>
           </div>
         </div>

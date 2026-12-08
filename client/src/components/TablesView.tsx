@@ -2,6 +2,8 @@ import {
   ArrowRightLeft,
   BellRing,
   CheckCheck,
+  ChevronDown,
+  ChevronUp,
   CircleAlert,
   Clock,
   ConciergeBell,
@@ -27,7 +29,10 @@ import { formatPaise } from '../lib/money';
 import { formatClock } from '../lib/time';
 import { useUser } from '../state/Auth';
 import { useLiveOrders } from '../state/LiveOrders';
+import { groupByArea, mergeParties } from '../state/tables';
+import { orderStages } from '../state/orders';
 import { useReceiptPrinter } from './ReceiptPrinter';
+import { usePartyAnimation } from './usePartyAnimation';
 import { Button, IconButton } from './ui/Button';
 import { PaymentBadge } from './ui/PaymentBadge';
 import { StatusBadge } from './ui/StatusBadge';
@@ -39,6 +44,7 @@ interface Props {
   onOpenTableCheckout: (tableId: number) => void;
   onOpenOrderCheckout?: (orderId: number) => void;
   onStartPackingOrder: () => void;
+  onAddToPackingOrder: (orderId: number, orderNumber: string) => void;
   /** Changes each time the Tables button is tapped while already on Tables: go back to the All tab. */
   homeSignal?: number;
 }
@@ -58,7 +64,7 @@ const KITCHEN_STAGE = {
 let tilesCache: { userId: number; tiles: TableTileDTO[] } | null = null;
 const BACKGROUND_REFRESH_MS = 20_000;
 
-export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOrderCheckout, onStartPackingOrder, homeSignal = 0 }: Props) {
+export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOrderCheckout, onStartPackingOrder, onAddToPackingOrder, homeSignal = 0 }: Props) {
   const toast = useToast();
   const { subscribe, lastSyncedAt, orders, loaded: ordersLoaded, updateStatus } = useLiveOrders();
   const me = useUser();
@@ -66,11 +72,25 @@ export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOr
   const [printingTableId, setPrintingTableId] = useState<number | null>(null);
   const [printingOrderId, setPrintingOrderId] = useState<number | null>(null);
   const cached = tilesCache?.userId === me.id ? tilesCache.tiles : null;
-  const [tiles, setTiles] = useState<TableTileDTO[]>(cached ?? []);
+  const [rawTiles, setTiles] = useState<TableTileDTO[]>(cached ?? []);
+  // A booked party area appears as one table.
+  const tiles = useMemo(() => mergeParties(rawTiles), [rawTiles]);
+  // "Book for party": the area whose booking form is open, and the name typed.
+  const [bookingArea, setBookingArea] = useState<string | null>(null);
+  const [partyName, setPartyName] = useState('');
+  const [partyBusy, setPartyBusy] = useState(false);
   // Only "loading" (a spinner) when there is nothing to show yet; with cached tables the refresh is silent.
   const [loading, setLoading] = useState(cached === null);
   const [filter, setFilter] = useState<'ALL' | 'RUNNING' | 'PRINTED' | 'PAID' | 'PACKING'>('ALL');
   const [handingId, setHandingId] = useState<number | null>(null);
+  // Packing cards whose full item list is open (by order id).
+  const [openItems, setOpenItems] = useState<ReadonlySet<number>>(new Set());
+  const toggleItems = (orderId: number) =>
+    setOpenItems((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(orderId)) next.add(orderId);
+      return next;
+    });
   const [selectedTableId, setSelectedTableId] = useState<number | null>(null);
   const [detail, setDetail] = useState<TableDetailDTO | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -196,6 +216,34 @@ export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOr
     }
   }
 
+  async function bookArea(area: string) {
+    setPartyBusy(true);
+    try {
+      await api.bookParty(area, partyName.trim());
+      toast({ tone: 'success', title: `${area} booked for the party` });
+      setBookingArea(null);
+      setPartyName('');
+    } catch (e) {
+      toast({ tone: 'error', title: `Could not book ${area}`, description: e instanceof ApiError ? e.message : undefined });
+    } finally {
+      setPartyBusy(false);
+      void loadTables();
+    }
+  }
+
+  async function cancelBooking(table: TableTileDTO) {
+    if (!window.confirm(`Cancel the party booking for ${table.name}?`)) return;
+    try {
+      await api.endParty(table.id);
+      toast({ tone: 'success', title: `${table.name} booking cancelled` });
+    } catch (e) {
+      toast({ tone: 'error', title: 'Could not cancel the booking', description: e instanceof ApiError ? e.message : undefined });
+    }
+    void loadTables();
+  }
+
+  const gridRef = usePartyAnimation(tiles.filter((t) => t.partyHostId != null).map((t) => t.id));
+
   const filteredTiles = useMemo(() => {
     let res = tiles;
     if (filter === 'RUNNING') res = res.filter((t) => t.tableStatus === 'RUNNING_KOT');
@@ -234,7 +282,7 @@ export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOr
     }
   }
 
-  const availableCount = useMemo(() => tiles.filter((t) => t.status === 'AVAILABLE' || t.tableStatus === 'BLANK').length, [tiles]);
+  const availableCount = useMemo(() => tiles.filter((t) => t.partyHostId == null && (t.status === 'AVAILABLE' || t.tableStatus === 'BLANK')).length, [tiles]);
 
   return (
     <div className="relative flex min-h-0 min-w-0 w-full max-w-full flex-1 overflow-x-hidden overflow-y-auto">
@@ -421,7 +469,9 @@ export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOr
                 {packingOrders.map((o) => {
                   const mins = Math.max(0, Math.floor((now - Date.parse(o.createdAt)) / 60_000));
                   const paid = o.paymentStatus === 'PAID' || o.paymentStatus === 'REFUNDED';
-                  const summary = o.items.slice(0, 2).map((i) => `${i.quantity}× ${i.itemName}`).join(', ') + (o.items.length > 2 ? ` +${o.items.length - 2} more` : '');
+                  const summary = o.items.slice(0, 2).map((i) => `${i.quantity}× ${i.itemName}`).join(', ');
+                  const hidden = o.items.length - 2;
+                  const expanded = hidden > 0 && openItems.has(o.id);
                   return (
                     <article key={o.id} className="flex flex-col gap-2 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-card sm:p-4">
                       <div className="flex items-center justify-between gap-2">
@@ -439,17 +489,61 @@ export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOr
                           {o.customerPhone}
                         </p>
                       )}
-                      <p className="line-clamp-2 text-xs text-slate-500">{summary}</p>
+                      {expanded ? (
+                        <div>
+                          <ul className="space-y-1 text-xs text-slate-600">
+                            {o.items.map((i) => (
+                              <li key={i.id} className="flex items-center justify-between gap-2">
+                                <span>
+                                  {i.quantity}× {i.itemName}
+                                </span>
+                                {i.stage && !i.noKitchen && <StatusBadge status={i.stage} />}
+                              </li>
+                            ))}
+                          </ul>
+                          <button
+                            type="button"
+                            aria-expanded
+                            onClick={() => toggleItems(o.id)}
+                            className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-full bg-fill py-1.5 text-[11px] font-bold text-slate-600 active:scale-95"
+                          >
+                            <ChevronUp size={14} aria-hidden /> Show less
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="text-xs text-slate-500">
+                          <p className="line-clamp-2">{summary}</p>
+                          {hidden > 0 && (
+                            <button
+                              type="button"
+                              aria-expanded={false}
+                              onClick={() => toggleItems(o.id)}
+                              className="mt-1 inline-flex items-center gap-0.5 rounded-full bg-orange-50 px-2.5 py-1 text-[11px] font-bold text-orange-700 ring-1 ring-[#ff8548]/40 active:scale-95"
+                            >
+                              +{hidden} more <ChevronDown size={13} aria-hidden />
+                            </button>
+                          )}
+                        </div>
+                      )}
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <StatusBadge status={o.status} />
+                        {orderStages(o).map((s) => (
+                          <StatusBadge key={s} status={s} />
+                        ))}
                         <PaymentBadge status={o.paymentStatus} method={o.paymentMethod} />
                       </div>
                       <div className="mt-auto flex items-center justify-between gap-2 pt-1">
                         <span className="text-lg font-black tabular-nums tracking-tight text-slate-900">{formatPaise(o.billTotalPaise ?? o.subtotalPaise)}</span>
                         {!paid ? (
-                          <Button size="sm" variant="primary" icon={CreditCard} onClick={() => onOpenOrderCheckout?.(o.id)} disabled={!onOpenOrderCheckout}>
-                            Settle
-                          </Button>
+                          <div className="flex items-center gap-1.5">
+                            {o.paymentStatus === 'UNPAID' && (
+                              <Button size="sm" variant="secondary" icon={Plus} onClick={() => onAddToPackingOrder(o.id, o.orderNumber)}>
+                                Add items
+                              </Button>
+                            )}
+                            <Button size="sm" variant="primary" icon={CreditCard} onClick={() => onOpenOrderCheckout?.(o.id)} disabled={!onOpenOrderCheckout}>
+                              Settle
+                            </Button>
+                          </div>
                         ) : o.status === 'READY' ? (
                           <Button size="sm" variant="success" icon={CheckCheck} loading={handingId === o.id} disabled={handingId === o.id} onClick={() => void handOver(o)}>
                             Hand over
@@ -475,8 +569,59 @@ export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOr
               <p className="mt-1 text-sm text-ink-2">Try changing your search or status filter.</p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-2 sm:gap-4 md:gap-5">
-              {filter === 'ALL' && (
+            <div ref={gridRef} className="relative space-y-4 sm:space-y-6">
+              {groupByArea(filteredTiles).map((group, groupIndex) => {
+                const { area } = group;
+                const booked = group.tiles.some((t) => t.partyHostId != null);
+                const allFree = group.tiles.every((t) => t.status === 'AVAILABLE');
+                return (
+                  <section key={area?.toLowerCase() ?? ''}>
+                    {area && (
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-600">{area}</h2>
+                        {filter === 'ALL' && !booked && bookingArea !== area && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={!allFree}
+                            title={allFree ? undefined : 'All tables here must be free'}
+                            onClick={() => {
+                              setBookingArea(area);
+                              setPartyName('');
+                            }}
+                          >
+                            Book for party
+                          </Button>
+                        )}
+                        {bookingArea === area && !booked && (
+                          <form
+                            className="flex w-full items-center gap-2 sm:w-auto"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void bookArea(area);
+                            }}
+                          >
+                            <input
+                              autoFocus
+                              value={partyName}
+                              maxLength={40}
+                              onChange={(e) => setPartyName(e.target.value)}
+                              placeholder="Party name, e.g. Sharma anniversary"
+                              aria-label="Party name"
+                              className="h-9 min-w-0 flex-1 rounded-full border border-slate-200 bg-white px-3.5 text-xs outline-none focus:border-[#ff8548] sm:w-64"
+                            />
+                            <Button size="sm" variant="primary" type="submit" loading={partyBusy} disabled={partyBusy}>
+                              Book
+                            </Button>
+                            <Button size="sm" variant="plain" onClick={() => setBookingArea(null)}>
+                              Cancel
+                            </Button>
+                          </form>
+                        )}
+                      </div>
+                    )}
+                    <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-2 sm:gap-4 md:gap-5">
+              {filter === 'ALL' && groupIndex === 0 && (
                 <button
                   type="button"
                   onClick={() => setFilter('PACKING')}
@@ -516,7 +661,8 @@ export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOr
                   )}
                 </button>
               )}
-              {filteredTiles.map((table) => {
+              {group.tiles.map((table) => {
+                const isParty = table.partyHostId != null;
                 const isBlank = table.tableStatus === 'BLANK' || (table.status === 'AVAILABLE' && table.tableStatus !== 'PAID');
                 const isPrinted = table.tableStatus === 'PRINTED';
                 const isPaid = table.tableStatus === 'PAID';
@@ -525,9 +671,12 @@ export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOr
                   /* Occupied Table - Apple Frosted Glass Card */
                   <div
                     key={table.id}
+                    data-table-id={table.id}
+                    data-table-name={table.name}
                     onClick={() => onStartOrderForTable(table.id, table.name)}
                     className={cx(
                       'group relative flex flex-col justify-between rounded-2xl sm:rounded-[24px] backdrop-blur-xl border p-2.5 sm:p-5 text-left transition-all duration-300 hover:-translate-y-1 hover:shadow-xl cursor-pointer select-none',
+                      isParty && 'col-span-2',
                       isPaid
                         ? 'bg-blue-50/75 border-blue-200/80 shadow-[0_4px_24px_rgba(59,130,246,0.08)]'
                         : isPrinted
@@ -577,6 +726,14 @@ export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOr
                         })()}
                       </span>
                     </div>
+
+                    {isParty && (
+                      <p className="mt-2 flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-slate-700">
+                        <span className="truncate">
+                          {table.partyName || 'Party'} · {table.partyTables?.join(', ')}
+                        </span>
+                      </p>
+                    )}
 
                     {/* Where the food is: sent / preparing / ready / served */}
                     {table.kitchenStatus && (
@@ -694,10 +851,69 @@ export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOr
                       </button>
                     </div>
                   </div>
+                ) : isParty ? (
+                  /* Area booked for a party, nothing ordered yet */
+                  <div
+                    key={`party-${table.id}`}
+                    data-table-id={table.id}
+                    data-table-name={table.name}
+                    onClick={() => onStartOrderForTable(table.id, table.name)}
+                    className="group col-span-2 flex cursor-pointer select-none flex-col justify-between rounded-2xl border border-white/90 bg-white/75 p-2.5 shadow-[0_4px_20px_-2px_rgba(15,23,42,0.04),0_0_0_1px_rgba(15,23,42,0.03)] backdrop-blur-xl transition-all duration-250 hover:-translate-y-1 hover:bg-white/92 hover:shadow-[0_16px_36px_-4px_rgba(15,23,42,0.09),0_0_0_1px_rgba(15,23,42,0.06)] sm:rounded-[24px] sm:p-5"
+                  >
+                    {/* Same three rows as a free table, so it sits naturally among them */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[#ff8548] text-white shadow-xs shadow-[#ff8548]/25 sm:h-11 sm:w-11 sm:rounded-[16px]">
+                          <Users size={16} aria-hidden />
+                        </span>
+                        <div className="min-w-0">
+                          <h3 className="truncate text-sm font-bold leading-tight tracking-tight text-slate-900 sm:text-xl">{table.name}</h3>
+                          <p className="truncate text-[11px] font-medium text-slate-500">{table.partyName || 'Party'}</p>
+                        </div>
+                      </div>
+                      {table.capacity && (
+                        <span className="inline-flex shrink-0 items-center rounded-full border border-slate-200/50 bg-slate-100/80 px-2 py-0.5 text-[10px] font-semibold text-slate-600 sm:px-2.5 sm:py-1 sm:text-xs">
+                          {table.capacity} seats
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="my-2 flex items-center justify-between gap-2 sm:my-4">
+                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#ff8548]/10 px-2 py-0.5 text-[10px] font-semibold text-[#c2540f] ring-1 ring-[#ff8548]/25 sm:px-3 sm:py-1 sm:text-xs">
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#ff8548]" aria-hidden />
+                        Booked
+                      </span>
+                      <span aria-label="Tables in this booking" className="truncate text-[10px] font-medium text-slate-400 sm:text-xs">
+                        {table.partyTables?.join(' · ')}
+                      </span>
+                    </div>
+
+                    <div className="flex gap-2 border-t border-slate-100/90 pt-2 sm:pt-3" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => onStartOrderForTable(table.id, table.name)}
+                        className="flex flex-1 items-center justify-center gap-1 rounded-[10px] bg-[#ff8548] px-2 py-1.5 text-[11px] font-bold text-white shadow-sm shadow-[#ff8548]/25 transition-all hover:bg-[#f07436] active:scale-[0.98] sm:gap-2 sm:rounded-[14px] sm:py-2.5 sm:text-xs"
+                      >
+                        <Plus size={13} strokeWidth={2.5} className="shrink-0" aria-hidden />
+                        Take Order
+                      </button>
+                      <button
+                        type="button"
+                        title="Cancel booking"
+                        aria-label={`Cancel the booking for ${table.name}`}
+                        onClick={() => void cancelBooking(table)}
+                        className="flex w-8 shrink-0 items-center justify-center rounded-[10px] bg-slate-100 text-slate-500 transition-all hover:bg-rose-50 hover:text-rose-600 active:scale-95 sm:w-11 sm:rounded-[14px]"
+                      >
+                        <X size={15} aria-hidden />
+                      </button>
+                    </div>
+                  </div>
                 ) : (
                   /* Blank Table - Apple Frosted Glass Squircle Card */
                   <div
                     key={table.id}
+                    data-table-id={table.id}
+                    data-table-name={table.name}
                     onClick={() => onStartOrderForTable(table.id, table.name)}
                     className="group relative flex flex-col justify-between rounded-2xl sm:rounded-[24px] bg-white/75 backdrop-blur-xl border border-white/90 shadow-[0_4px_20px_-2px_rgba(15,23,42,0.04),0_0_0_1px_rgba(15,23,42,0.03)] hover:shadow-[0_16px_36px_-4px_rgba(15,23,42,0.09),0_0_0_1px_rgba(15,23,42,0.06)] hover:bg-white/92 hover:-translate-y-1 p-2.5 sm:p-5 text-left transition-all duration-250 cursor-pointer select-none"
                   >
@@ -747,6 +963,10 @@ export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOr
                       </button>
                     </div>
                   </div>
+                );
+              })}
+                    </div>
+                  </section>
                 );
               })}
             </div>
@@ -878,7 +1098,7 @@ export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOr
               </div>
 
               {/* Change table: guests moved to another seat; their orders and bill go with them. */}
-              {detail.table.status === 'OCCUPIED' && !(detail.table.paymentState === 'PAID' && detail.table.kitchenStatus === 'COMPLETED') && (
+              {detail.table.partyHostId == null && detail.table.status === 'OCCUPIED' && !(detail.table.paymentState === 'PAID' && detail.table.kitchenStatus === 'COMPLETED') && (
                 <div className="border-b border-line bg-canvas/50 px-5 py-3">
                   {movingFrom !== detail.table.id ? (
                     <Button size="sm" variant="secondary" icon={ArrowRightLeft} className="w-full" onClick={() => setMovingFrom(detail.table.id)}>
@@ -892,10 +1112,10 @@ export function TablesView({ onStartOrderForTable, onOpenTableCheckout, onOpenOr
                           Cancel
                         </Button>
                       </div>
-                      {tiles.some((t) => t.status === 'AVAILABLE' && t.isActive && t.id !== detail.table.id) ? (
+                      {tiles.some((t) => t.status === 'AVAILABLE' && t.isActive && t.partyHostId == null && t.id !== detail.table.id) ? (
                         <div className="grid max-h-44 grid-cols-3 gap-2 overflow-y-auto">
                           {tiles
-                            .filter((t) => t.status === 'AVAILABLE' && t.isActive && t.id !== detail.table.id)
+                            .filter((t) => t.status === 'AVAILABLE' && t.isActive && t.partyHostId == null && t.id !== detail.table.id)
                             .map((t) => (
                               <Button key={t.id} size="sm" variant="secondary" disabled={moveBusy} onClick={() => void moveTo(detail.table, t)}>
                                 {t.name}

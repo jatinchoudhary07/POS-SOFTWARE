@@ -226,9 +226,9 @@ export const api = {
   getTables: () => request<{ tables: string[]; diningTables: TableTileDTO[] }>('/tables'),
   getTableOverview: () => request<{ tables: TableTileDTO[] }>('/tables/overview').then((r) => r.tables),
   getTableDetails: (id: number) => request<TableDetailDTO>(`/tables/${id}`),
-  createTable: (body: { name: string; capacity?: number | null }) =>
+  createTable: (body: { name: string; capacity?: number | null; area?: string | null }) =>
     request<{ table: TableDTO }>('/tables', { method: 'POST', body: JSON.stringify(body) }).then((r) => r.table),
-  updateTable: (id: number, body: { name?: string; capacity?: number | null; isActive?: boolean; sortOrder?: number; force?: boolean }) =>
+  updateTable: (id: number, body: { name?: string; capacity?: number | null; area?: string | null; isActive?: boolean; sortOrder?: number; force?: boolean }) =>
     request<{ table: TableDTO }>(`/tables/${id}`, { method: 'PATCH', body: JSON.stringify(body) }).then((r) => r.table),
   getTableCheckout: (id: number) => request<TableCheckoutDTO>(`/tables/${id}/checkout`),
   generateTableBill: (id: number, discount: DiscountRequest) =>
@@ -239,6 +239,9 @@ export const api = {
       body: JSON.stringify(payment),
     }),
   getTableReceipt: (id: number) => request<TableReceiptDTO>(`/tables/${id}/receipt`),
+  bookParty: (area: string, partyName: string) =>
+    request<{ table: TableTileDTO }>('/tables/party', { method: 'POST', body: JSON.stringify({ area, ...(partyName ? { partyName } : {}) }) }).then((r) => r.table),
+  endParty: (id: number) => request<{ table: TableTileDTO }>(`/tables/${id}/end-party`, { method: 'POST' }).then((r) => r.table),
   moveTable: (id: number, toTableId: number) =>
     request<{ table: TableTileDTO }>(`/tables/${id}/move`, { method: 'POST', body: JSON.stringify({ toTableId }) }).then((r) => r.table),
   clearTable: (id: number) => request<{ table: TableTileDTO }>(`/tables/${id}/clear`, { method: 'POST' }).then((r) => r.table),

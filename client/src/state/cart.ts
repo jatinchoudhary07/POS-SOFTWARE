@@ -32,6 +32,8 @@ export interface CartState {
   customerPhone: string;
   /** Dine-in only: the dishes in this batch are to be packed to take away (same table, same bill). */
   packed: boolean;
+  /** Packing only: these items are being added to an order that was already sent. */
+  addTo?: { orderId: number; orderNumber: string } | null;
   lines: CartLine[];
 }
 
@@ -46,6 +48,7 @@ export type CartAction =
   | { type: 'setNotes'; notes: string }
   | { type: 'setPacked'; packed: boolean }
   | { type: 'setCustomer'; name?: string; phone?: string }
+  | { type: 'addToOrder'; orderId: number; orderNumber: string }
   | { type: 'syncMenu'; categories: MenuCategory[] }
   | { type: 'markUnavailable'; menuItemIds: number[] }
   | { type: 'reset' };
@@ -97,7 +100,11 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
         tableNumber: action.orderType === 'DINE_IN' ? state.tableNumber : '',
         tableId: action.orderType === 'DINE_IN' ? state.tableId : null,
         packed: action.orderType === 'DINE_IN' ? state.packed : false,
+        addTo: null,
       };
+    case 'addToOrder':
+      // Starts empty, so dishes left over from an unsent order never end up on this one.
+      return { ...createEmptyCart('TAKEAWAY'), addTo: { orderId: action.orderId, orderNumber: action.orderNumber } };
     case 'setTable':
       return {
         ...state,
@@ -172,6 +179,7 @@ export function toCreateOrderRequest(s: CartState): CreateOrderRequest {
     ...(notes ? { notes } : {}),
     ...(customerName ? { customerName } : {}),
     ...(customerPhone ? { customerPhone } : {}),
+    ...(s.orderType === 'TAKEAWAY' && s.addTo ? { addToOrderId: s.addTo.orderId } : {}),
     items: s.lines.map((l) => ({ menuItemId: l.menuItemId, quantity: l.quantity, ...(s.orderType === 'DINE_IN' && s.packed ? { packed: true } : {}) })),
   };
 }

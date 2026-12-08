@@ -1,3 +1,4 @@
+import type { LiveOrder } from '../api/types';
 import { describe, expect, it } from 'vitest';
 import type { Order, OrderStatus } from '../api/types';
 import { isNewer, kitchenLanes, mergeSnapshot, recentOrders, upsertOrder, type OrderMap } from './orders';
@@ -113,5 +114,15 @@ describe('recentOrders', () => {
     const m = mapOf(order(1, 'COMPLETED', 1), order(2, 'READY', 2), order(3, 'NEW', 3));
     expect(recentOrders(m).map((o) => o.id)).toEqual([3, 2, 1]);
     expect(recentOrders(m, 'READY').map((o) => o.id)).toEqual([2]);
+  });
+});
+
+describe('dishes at different stages', () => {
+  it('shows one order in each column with only the dishes that are there', () => {
+    const order = { id: 1, status: 'NEW', createdAt: '2026-01-01T00:00:00Z', items: [{ id: 1, stage: 'PREPARING' }, { id: 2, stage: 'NEW' }, { id: 3, noKitchen: true }] } as unknown as LiveOrder;
+    const lanes = kitchenLanes(new Map([[1, order]]));
+    expect(lanes.NEW.map((o) => o.items.map((i) => i.id))).toEqual([[2]]);
+    expect(lanes.PREPARING.map((o) => o.items.map((i) => i.id))).toEqual([[1]]);
+    expect(lanes.READY).toEqual([]);
   });
 });

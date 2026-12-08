@@ -79,6 +79,11 @@ export const diningTables = sqliteTable(
     sortOrder: integer('sort_order').notNull().default(0),
     // When staff last pressed "Clear": paid and served orders from before this no longer keep the table occupied.
     clearedAt: integer('cleared_at', { mode: 'timestamp_ms' }),
+    // Where it stands: "Hall", "Garden", "Roof top"... (free text, chosen by the cafe)
+    area: text('area'),
+    // Set on every table of an area booked for a party: the one table that holds the party's orders and bill.
+    partyHostId: integer('party_host_id'),
+    partyName: text('party_name'),
     ...timestamps,
   },
   (t) => [
@@ -157,6 +162,9 @@ export const orderItems = sqliteTable(
     packed: integer('packed', { mode: 'boolean' }).notNull().default(false),
     // Snapshot of the menu item's "ready-made" flag: these lines are hidden from the kitchen.
     noKitchen: integer('no_kitchen', { mode: 'boolean' }).notNull().default(false),
+    // Only set while an order's dishes are at different kitchen stages (items added after cooking began);
+    // null means the dish is wherever the order is.
+    stage: text('stage', { enum: ['NEW', 'PREPARING', 'READY', 'COMPLETED'] }),
     createdAt: timestamps.createdAt,
   },
   (t) => [

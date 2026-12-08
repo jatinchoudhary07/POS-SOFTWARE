@@ -5,6 +5,7 @@ import type { PaytmPayments } from '../payments/paytm/service';
 import type { BillingService } from '../services/billingService';
 import type { TablesService } from '../services/tablesService';
 import {
+  bookPartySchema,
   createTableSchema,
   generateBillSchema,
   idParamSchema,
@@ -37,6 +38,16 @@ export function tablesRouter(tables: TablesService, billing: BillingService, pay
   router.post('/', superadmin, (req, res) => {
     const table = tables.create(createTableSchema.parse(req.body));
     res.status(201).json({ table });
+  });
+
+  // A whole area (hall, garden...) booked for a party acts as one table until it is cleared.
+  router.post('/party', staff, (req, res) => {
+    const input = bookPartySchema.parse(req.body);
+    res.status(201).json({ table: tables.bookParty(input.area, input.partyName) });
+  });
+
+  router.post('/:id/end-party', staff, (req, res) => {
+    res.json({ table: tables.endParty(idParamSchema.parse(req.params.id)) });
   });
 
   // Details for a specific table: active unpaid orders, status, and running total

@@ -450,7 +450,7 @@ export function createBillingService(db: DB, events: EventBus, opts: BillingServ
       : 'UNPAID';
 
     return {
-      table: { id: table.id, name: table.name, capacity: table.capacity },
+      table: { id: table.id, name: table.partyHostId === table.id ? (table.area ?? table.name) : table.name, capacity: table.capacity },
       orders: coveredOrders,
       bill: bill ? toBillDTO(bill) : null,
       payments: paymentList,
@@ -1209,7 +1209,7 @@ export function createBillingService(db: DB, events: EventBus, opts: BillingServ
 
       return {
         restaurant,
-        table: { id: table.id, name: table.name },
+        table: { id: table.id, name: table.partyHostId === table.id ? (table.area ?? table.name) : table.name },
         orders: coveredOrders,
         bill: toBillDTO(bill),
         paymentStatus: bill.status === 'PAID' ? 'PAID' : bill.status === 'REFUNDED' ? 'REFUNDED' : derivePaymentStatus(attempts),

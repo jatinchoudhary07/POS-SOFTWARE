@@ -113,6 +113,20 @@
       "when": 1794764795225,
       "tag": "0015_petite_jack_power",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1796724570484,
+      "tag": "0016_square_serpent_society",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1796725238353,
+      "tag": "0017_lively_gamora",
+      "breakpoints": true
     }
   ]
 }

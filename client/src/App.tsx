@@ -22,6 +22,7 @@ import { SettingsView } from './components/SettingsView';
 import { Button } from './components/ui/Button';
 import { useToast } from './components/ui/Toast';
 import { cartProblem, cartReducer, createEmptyCart, toCreateOrderRequest } from './state/cart';
+import { mergeParties } from './state/tables';
 import { loadDraft, saveDraft } from './state/draftStorage';
 import { useAuth, useUser } from './state/Auth';
 import { useLiveOrders } from './state/LiveOrders';
@@ -116,6 +117,13 @@ export default function App() {
     dispatch({ type: 'setTable', tableNumber: '', tableId: null });
     navigate({ view: 'new' });
   }, [navigate]);
+  const addToPackingOrder = useCallback(
+    (orderId: number, orderNumber: string) => {
+      dispatch({ type: 'addToOrder', orderId, orderNumber });
+      navigate({ view: 'new' });
+    },
+    [navigate],
+  );
   useEffect(() => {
     const onPop = () => setRoute(routeFromPath(window.location.pathname));
     window.addEventListener('popstate', onPop);
@@ -147,7 +155,7 @@ export default function App() {
       .getTables()
       .then((res) => {
         setTables(res.tables);
-        setDiningTables(res.diningTables);
+        setDiningTables(mergeParties(res.diningTables));
       })
       .catch(() => {
         setTables([]);
@@ -175,7 +183,7 @@ export default function App() {
       const { order, merged } = await api.createOrder(toCreateOrderRequest(cart));
       dispatch({ type: 'reset' });
       live.ingest(order);
-      if (merged) toast({ tone: 'success', title: `Added to order #${order.orderNumber}`, description: `${order.tableNumber ? `Table ${order.tableNumber}` : 'This table'} has one running order, so the new items were added to it.` });
+      if (merged) toast({ tone: 'success', title: `Added to order #${order.orderNumber}`, description: order.orderType === 'TAKEAWAY' ? 'Same packing order, same bill.' : `${order.tableNumber ? `Table ${order.tableNumber}` : 'This table'} has one running order, so the new items were added to it.` });
       setHighlightId(order.id);
       navigate({ view: 'tables' });
     } catch (e) {
@@ -231,6 +239,7 @@ export default function App() {
             onOpenTableCheckout={openTableCheckout}
             onOpenOrderCheckout={openCheckout}
             onStartPackingOrder={startPackingOrder}
+            onAddToPackingOrder={addToPackingOrder}
             homeSignal={tablesHome}
           />
         ) : view === 'sales' ? (

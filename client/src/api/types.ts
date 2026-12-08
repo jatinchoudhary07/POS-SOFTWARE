@@ -51,6 +51,8 @@ export interface OrderItem {
   packed?: boolean;
   /** ready-made item (cold drink, cake...): on the bill, never shown to the kitchen */
   noKitchen?: boolean;
+  /** set only while the order's dishes are at different kitchen stages */
+  stage?: 'NEW' | 'PREPARING' | 'READY' | 'COMPLETED';
 }
 
 export type OrderPaymentStatus = 'UNPAID' | 'PAID' | 'FAILED' | 'UNCERTAIN' | 'REFUNDED';
@@ -84,6 +86,8 @@ export interface Order {
 }
 
 export interface CreateOrderRequest {
+  /** packing orders: add the items to this unpaid order */
+  addToOrderId?: number;
   clientRequestId: string;
   orderType: OrderType;
   tableId?: number | null;
@@ -101,11 +105,17 @@ export interface TableDTO {
   capacity: number | null;
   isActive: boolean;
   sortOrder: number;
+  area?: string | null;
+  /** set on every table of an area booked for a party: the table that holds its orders and bill */
+  partyHostId?: number | null;
+  partyName?: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface TableTileDTO extends TableDTO {
+  /** filled in on screen for a party's table: the tables it stands for */
+  partyTables?: string[];
   status: 'AVAILABLE' | 'OCCUPIED';
   tableStatus?: 'BLANK' | 'RUNNING_KOT' | 'PRINTED' | 'PAID';
   activeOrderCount: number;
@@ -304,7 +314,7 @@ export interface KitchenOrder {
   itemCount: number;
   createdAt: string;
   updatedAt: string;
-  items: { id: number; itemName: string; quantity: number; sent?: boolean; packed?: boolean }[];
+  items: { id: number; itemName: string; quantity: number; sent?: boolean; packed?: boolean; stage?: 'NEW' | 'PREPARING' | 'READY' | 'COMPLETED' }[];
 }
 
 /** Orders on the live screens: full orders for staff, kitchen orders for the kitchen login. */

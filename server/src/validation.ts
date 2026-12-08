@@ -56,6 +56,12 @@ export const createOrderSchema = z
     customerName: optionalTrimmed(60, 'Customer name'),
     customerPhone: optionalPhone,
     items: orderLinesSchema,
+    /** Packing orders: add these items to this unpaid order instead of making a new one. */
+    addToOrderId: z.number().int().positive().optional(),
+  })
+  .refine((o) => o.orderType === 'TAKEAWAY' || !o.addToOrderId, {
+    message: 'Dine-in items are added through their table',
+    path: ['addToOrderId'],
   })
   .refine((o) => o.orderType === 'DINE_IN' || (!o.tableNumber && !o.tableId), {
     message: 'Table number is only allowed for dine-in orders',
@@ -124,6 +130,20 @@ export const saveTablesSchema = z
 
 export const moveTableSchema = z.object({ toTableId: z.number().int().positive() }).strict();
 
+const tableArea = z
+  .string()
+  .trim()
+  .max(20, 'Area names are at most 20 characters')
+  .nullable()
+  .transform((v) => v || null);
+
+export const bookPartySchema = z
+  .object({
+    area: z.string().trim().min(1, 'Choose an area').max(20),
+    partyName: z.string().trim().max(40, 'Party names are at most 40 characters').optional(),
+  })
+  .strict();
+
 export const createTableSchema = z
   .object({
     name: z.string().trim().min(1, 'A table name cannot be empty').max(20, 'Table names are at most 20 characters'),
@@ -134,6 +154,7 @@ export const createTableSchema = z
       .max(999, 'Capacity is too large')
       .nullable()
       .optional(),
+    area: tableArea.optional(),
   })
   .strict();
 export type CreateTableInput = z.infer<typeof createTableSchema>;
@@ -150,6 +171,7 @@ export const updateTableSchema = z
       .optional(),
     isActive: z.boolean().optional(),
     sortOrder: z.number().int().min(0).optional(),
+    area: tableArea.optional(),
     force: z.boolean().optional(),
   })
   .strict()

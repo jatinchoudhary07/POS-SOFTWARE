@@ -55,6 +55,14 @@ export function mergeSnapshot(map: OrderMap, snapshot: LiveOrder[], touchedDurin
 
 const byCreatedAsc = (a: LiveOrder, b: LiveOrder) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id - b.id;
 
+type StagedItem = { noKitchen?: boolean; stage?: OrderStatus };
+
+/** Every kitchen stage an order's dishes are at: usually one, more after items were added mid-cooking. */
+export function orderStages(o: { status: OrderStatus; items: unknown[] }): OrderStatus[] {
+  const found = new Set((o.items as StagedItem[]).flatMap((i) => (i.stage && !i.noKitchen ? [i.stage] : [])));
+  return found.size === 0 ? [o.status] : (['NEW', 'PREPARING', 'READY', 'COMPLETED'] as const).filter((s) => found.has(s));
+}
+
 export interface KitchenLanes {
   NEW: LiveOrder[];
   PREPARING: LiveOrder[];
@@ -71,8 +79,16 @@ export function kitchenLanes(map: OrderMap): KitchenLanes {
   for (const o of map.values()) {
     if (o.status !== 'NEW' && o.status !== 'PREPARING' && o.status !== 'READY') continue;
     // Ready-made items (cold drinks, cakes...) are on the bill but are never cooked: the kitchen board shows only the rest.
-    const items = (o.items as { noKitchen?: boolean }[]).filter((i) => !i.noKitchen);
+    const items = (o.items as StagedItem[]).filter((i) => !i.noKitchen);
     if (items.length === 0 && o.items.length > 0) continue; // nothing to cook on this order
+    if (items.some((i) => i.stage)) {
+      // Dishes at different stages: the order shows in each column with only the dishes that are there.
+      for (const lane of ['NEW', 'PREPARING', 'READY'] as const) {
+        const here = items.filter((i) => i.stage === lane);
+        if (here.length > 0) lanes[lane].push({ ...o, status: lane, items: here, part: true } as unknown as LiveOrder);
+      }
+      continue;
+    }
     lanes[o.status].push(items.length === o.items.length ? o : ({ ...o, items } as LiveOrder));
   }
   lanes.NEW.sort(byCreatedAsc);

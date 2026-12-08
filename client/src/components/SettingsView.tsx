@@ -541,6 +541,8 @@ function TablesManagerSection() {
   const [loading, setLoading] = useState(true);
   const [newName, setNewName] = useState('');
   const [newCapacity, setNewCapacity] = useState('');
+  const [newArea, setNewArea] = useState('');
+  const [editArea, setEditArea] = useState('');
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editName, setEditName] = useState('');
@@ -571,7 +573,7 @@ function TablesManagerSection() {
     setCreating(true);
     try {
       const cap = newCapacity ? parseInt(newCapacity, 10) : null;
-      await api.createTable({ name, capacity: Number.isFinite(cap) && cap! > 0 ? cap : null });
+      await api.createTable({ name, capacity: Number.isFinite(cap) && cap! > 0 ? cap : null, area: newArea.trim() || null });
       toast({ tone: 'success', title: `Table "${name}" created` });
       setNewName('');
       setNewCapacity('');
@@ -590,7 +592,7 @@ function TablesManagerSection() {
     setSavingEdit(true);
     try {
       const cap = editCapacity ? parseInt(editCapacity, 10) : null;
-      await api.updateTable(id, { name, capacity: Number.isFinite(cap) && cap! > 0 ? cap : null });
+      await api.updateTable(id, { name, capacity: Number.isFinite(cap) && cap! > 0 ? cap : null, area: editArea.trim() || null });
       toast({ tone: 'success', title: 'Table updated' });
       setEditingId(null);
       void load();
@@ -648,6 +650,7 @@ function TablesManagerSection() {
             onClick={() => {
               setNewName('');
               setNewCapacity('');
+              setNewArea('');
               setAdding(true);
             }}
           >
@@ -671,6 +674,7 @@ function TablesManagerSection() {
                     setEditingId(t.id);
                     setEditName(t.name);
                     setEditCapacity(t.capacity ? String(t.capacity) : '');
+                    setEditArea(t.area ?? '');
                   }}
                   className={cx(
                     'group flex h-full min-h-[128px] w-full flex-col rounded-[22px] bg-subtle p-3.5 text-left ring-1 ring-line transition-all duration-200 hover:-translate-y-0.5 hover:bg-surface hover:shadow-raised active:scale-[0.97]',
@@ -686,6 +690,7 @@ function TablesManagerSection() {
                     </span>
                   </span>
                   <span className="mt-2.5 truncate text-lg font-bold tracking-tight">{t.name}</span>
+                  {t.area && <span className="truncate text-xs font-semibold text-accent">{t.area}</span>}
                   <span className="mt-auto flex flex-wrap items-center gap-1.5 pt-2 text-xs text-ink-2">
                     <span className="inline-flex items-center gap-1">
                       <Users size={13} aria-hidden /> {t.capacity ? `${t.capacity} seats` : 'No seat count'}
@@ -758,6 +763,22 @@ function TablesManagerSection() {
                 onChange={(e) => (editingTable ? setEditCapacity(e.target.value) : setNewCapacity(e.target.value))}
                 className={cx(inputClass, 'h-11')}
               />
+            </label>
+            <label className="block">
+              <span className={labelClass}>Area (optional)</span>
+              <input
+                list="table-areas"
+                maxLength={20}
+                placeholder="e.g. Hall, Garden, Roof top"
+                value={editingTable ? editArea : newArea}
+                onChange={(e) => (editingTable ? setEditArea(e.target.value) : setNewArea(e.target.value))}
+                className={cx(inputClass, 'h-11')}
+              />
+              <datalist id="table-areas">
+                {[...new Set(tables.flatMap((t) => (t.area ? [t.area] : [])))].map((a) => (
+                  <option key={a} value={a} />
+                ))}
+              </datalist>
             </label>
             <div className="flex justify-end gap-2 pt-1">
               <Button size="sm" variant="plain" onClick={closeSheet}>

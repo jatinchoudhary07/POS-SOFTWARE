@@ -543,7 +543,7 @@ export function OrdersView({ highlightId, onCheckout }: { highlightId: number | 
                 onCheckout={() => onCheckout(o.id)}
                 // Unpaid orders can be corrected only before the kitchen starts: edit items or cancel.
                 onEdit={o.status === 'NEW' && o.paymentStatus === 'UNPAID' && !o.items.some((i) => i.sentToKitchen) ? () => setEditing(o) : undefined}
-                onCancel={o.status === 'NEW' && (o.paymentStatus === 'UNPAID' || o.paymentStatus === 'FAILED') ? () => setCancelling(o) : undefined}
+                onCancel={o.status === 'NEW' && (o.paymentStatus === 'UNPAID' || o.paymentStatus === 'FAILED') && !o.items.some((i) => i.sentToKitchen && !i.noKitchen) ? () => setCancelling(o) : undefined}
               />
             ))}
           </div>

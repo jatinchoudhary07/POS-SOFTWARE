@@ -14,6 +14,10 @@ export interface TableDTO {
   capacity: number | null;
   isActive: boolean;
   sortOrder: number;
+  area: string | null;
+  /** set on every table of an area booked for a party: the table that holds its orders and bill */
+  partyHostId: number | null;
+  partyName: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -61,6 +65,9 @@ export function createTablesService(db: DB, opts?: TablesServiceOptions) {
     capacity: t.capacity,
     isActive: t.isActive,
     sortOrder: t.sortOrder,
+    area: t.area,
+    partyHostId: t.partyHostId,
+    partyName: t.partyName,
     createdAt: t.createdAt.toISOString(),
     updatedAt: t.updatedAt.toISOString(),
   });
@@ -157,7 +164,49 @@ export function createTablesService(db: DB, opts?: TablesServiceOptions) {
     };
   }
 
+  const inParty = (name: string) => new AppError(409, 'TABLE_IN_PARTY', `Table "${name}" is part of a party booking. End the booking first.`);
+
+  function releaseParty(hostId: number) {
+    db.update(diningTables).set({ partyHostId: null, partyName: null, updatedAt: new Date() }).where(eq(diningTables.partyHostId, hostId)).run();
+  }
+
   return {
+    /** Books every table of an area as one: they act as a single table with one status and one bill. */
+    bookParty(area: string, partyName?: string): TableTileDTO {
+      const hostId = db.transaction((tx) => {
+        const members = tx
+          .select()
+          .from(diningTables)
+          .where(and(sql`lower(${diningTables.area}) = lower(${area})`, eq(diningTables.isActive, true)))
+          .orderBy(asc(diningTables.sortOrder), asc(diningTables.id))
+          .all();
+        if (members.length === 0) throw notFound(`There are no tables in "${area}"`);
+        if (members.some((t) => t.partyHostId !== null)) throw new AppError(409, 'AREA_BOOKED', `${area} is already booked`);
+        const busy = members.filter((t) => computeTile(t).status !== 'AVAILABLE');
+        if (busy.length > 0) {
+          throw new AppError(409, 'AREA_BUSY', `Free these tables first (move or clear them): ${busy.map((t) => t.name).join(', ')}`);
+        }
+        const host = members[0];
+        const at = new Date();
+        tx.update(diningTables).set({ partyHostId: host.id, updatedAt: at }).where(inArray(diningTables.id, members.map((t) => t.id))).run();
+        tx.update(diningTables).set({ partyName: partyName || null, clearedAt: at }).where(eq(diningTables.id, host.id)).run();
+        return host.id;
+      });
+      return computeTile(db.select().from(diningTables).where(eq(diningTables.id, hostId)).get()!);
+    },
+
+    /** Cancels a booking that has nothing running on it. A party with orders ends when its table is cleared. */
+    endParty(id: number): TableTileDTO {
+      const host = db.select().from(diningTables).where(eq(diningTables.id, id)).get();
+      if (!host) throw notFound(`Table ${id} not found`);
+      if (host.partyHostId !== host.id) throw new AppError(409, 'NOT_BOOKED', 'There is no party booking here');
+      if (computeTile(host).status !== 'AVAILABLE') {
+        throw new AppError(409, 'PARTY_RUNNING', 'This party has orders. Settle the bill and clear the table to end it.');
+      }
+      releaseParty(id);
+      return computeTile(db.select().from(diningTables).where(eq(diningTables.id, id)).get()!);
+    },
+
     /** Returns list of active table names for backward compatibility. */
     list(): string[] {
       return db
@@ -206,7 +255,7 @@ export function createTablesService(db: DB, opts?: TablesServiceOptions) {
       const allOrders = findDineInOrders(table);
       const activeUnpaidOrders = allOrders.filter((o) => o.paymentStatus !== 'PAID');
       return {
-        table: tile,
+        table: table.partyHostId === table.id ? { ...tile, name: table.area ?? table.name } : tile,
         orders: activeUnpaidOrders,
         runningTotalPaise: tile.runningTotalPaise,
       };
@@ -235,6 +284,7 @@ export function createTablesService(db: DB, opts?: TablesServiceOptions) {
         .values({
           name,
           capacity: input.capacity ?? null,
+          area: input.area ?? null,
           isActive: true,
           sortOrder,
           createdAt: now,
@@ -268,6 +318,9 @@ export function createTablesService(db: DB, opts?: TablesServiceOptions) {
         }
       }
 
+      const changesArea = input.area !== undefined && input.area !== table.area;
+      if (table.partyHostId !== null && (changesArea || input.isActive === false)) throw inParty(table.name);
+
       // Check unsettled orders before deactivation
       if (input.isActive === false && table.isActive && !input.force) {
         const ordersList = findDineInOrders(table);
@@ -289,6 +342,7 @@ export function createTablesService(db: DB, opts?: TablesServiceOptions) {
           capacity: input.capacity !== undefined ? input.capacity : table.capacity,
           isActive: input.isActive !== undefined ? input.isActive : table.isActive,
           sortOrder: input.sortOrder !== undefined ? input.sortOrder : table.sortOrder,
+          area: input.area !== undefined ? input.area : table.area,
           updatedAt: now,
         })
         .where(eq(diningTables.id, id))
@@ -296,7 +350,8 @@ export function createTablesService(db: DB, opts?: TablesServiceOptions) {
         .get();
 
       // Unpaid orders still open on this table show the new name too (paid and finished ones keep the name they had).
-      if (input.name !== undefined && updated.name !== table.name) {
+      // (A party's orders carry the area name, so they are left alone.)
+      if (input.name !== undefined && updated.name !== table.name && table.partyHostId !== id) {
         const open = db
           .select({ id: orders.id })
           .from(orders)
@@ -371,6 +426,8 @@ export function createTablesService(db: DB, opts?: TablesServiceOptions) {
         if (!from) throw notFound(`Table ${fromId} not found`);
         const to = tx.select().from(diningTables).where(eq(diningTables.id, toId)).get();
         if (!to) throw notFound(`Table ${toId} not found`);
+        if (from.partyHostId !== null) throw inParty(from.name);
+        if (to.partyHostId !== null) throw inParty(to.name);
         if (!to.isActive) throw new AppError(400, 'TABLE_INACTIVE', `Table "${to.name}" is inactive`);
         if (computeTile(to).status !== 'AVAILABLE') {
           throw new AppError(409, 'TABLE_OCCUPIED', `Table "${to.name}" is already in use. Choose a free table.`);
@@ -450,7 +507,10 @@ export function createTablesService(db: DB, opts?: TablesServiceOptions) {
       }
 
       const cleared = db.update(diningTables).set({ clearedAt: nowTime }).where(eq(diningTables.id, id)).returning().get();
-      return computeTile(cleared);
+      // Clearing the party's table ends the booking, so the area's tables are separate again.
+      if (cleared.partyHostId !== id) return computeTile(cleared);
+      releaseParty(id);
+      return computeTile(db.select().from(diningTables).where(eq(diningTables.id, id)).get()!);
     },
   };
 }

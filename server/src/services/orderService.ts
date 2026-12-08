@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, like, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, like, ne, sql } from 'drizzle-orm';
 import type { DB } from '../db/client';
 import {
   billOrders,
@@ -34,6 +34,8 @@ export interface OrderItemDTO {
   packed: boolean;
   /** ready-made item (cold drink, cake...): billed, but never shown to the kitchen */
   noKitchen: boolean;
+  /** set only while the order's dishes are at different kitchen stages */
+  stage?: 'NEW' | 'PREPARING' | 'READY' | 'COMPLETED';
 }
 
 export interface OrderDTO {
@@ -118,6 +120,7 @@ function toOrderDTO(o: OrderWithItems, db?: DB): OrderDTO {
       sentToKitchen: i.kitchenDone,
       packed: i.packed,
       noKitchen: i.noKitchen,
+      ...(i.stage ? { stage: i.stage } : {}),
     })),
   };
 }
@@ -138,6 +141,9 @@ export const STATUS_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
   COMPLETED: [],
   CANCELLED: [],
 };
+
+type KitchenStage = Exclude<OrderStatus, 'CANCELLED'>;
+const STAGE_ORDER: readonly KitchenStage[] = ['NEW', 'PREPARING', 'READY', 'COMPLETED'];
 
 const STATUS_LABELS: Record<OrderStatus, string> = {
   NEW: 'Sent to kitchen',
@@ -161,7 +167,7 @@ export interface KitchenOrderDTO {
   itemCount: number;
   createdAt: string;
   updatedAt: string;
-  items: { id: number; itemName: string; quantity: number; /** already taken by the kitchen (shown dimmed when new items were added) */ sent: boolean; /** to be packed to take away */ packed: boolean }[];
+  items: { id: number; itemName: string; quantity: number; /** already taken by the kitchen (shown dimmed when new items were added) */ sent: boolean; /** to be packed to take away */ packed: boolean; /** set only when the order's dishes are at different stages */ stage?: KitchenStage }[];
 }
 
 export function toKitchenOrder(o: OrderDTO): KitchenOrderDTO {
@@ -175,7 +181,7 @@ export function toKitchenOrder(o: OrderDTO): KitchenOrderDTO {
     itemCount: kitchenLines(o).reduce((n, i) => n + i.quantity, 0),
     createdAt: o.createdAt,
     updatedAt: o.updatedAt,
-    items: kitchenLines(o).map((i) => ({ id: i.id, itemName: i.itemName, quantity: i.quantity, sent: i.sentToKitchen, packed: i.packed })),
+    items: kitchenLines(o).map((i) => ({ id: i.id, itemName: i.itemName, quantity: i.quantity, sent: i.sentToKitchen, packed: i.packed, ...(i.stage ? { stage: i.stage } : {}) })),
   };
 }
 
@@ -236,6 +242,47 @@ export function createOrderService(db: DB, events: EventBus, now: () => Date = (
       if (o && o.paymentStatus === 'UNPAID' && o.status === 'NEW') return o;
     }
     return undefined;
+  }
+
+  const cookedLines = (orderId: number) => and(eq(orderItems.orderId, orderId), eq(orderItems.noKitchen, false));
+
+  /**
+   * After dishes moved or were added: the order stands at its least advanced dish. Once every dish is at the same
+   * stage they are one ticket again, so the per-dish stages are dropped.
+   */
+  function settleStages(tx: Pick<DB, 'select' | 'update'>, orderId: number, at: Date) {
+    const stages = tx.select({ stage: orderItems.stage }).from(orderItems).where(cookedLines(orderId)).all().flatMap((l) => (l.stage ? [l.stage] : []));
+    if (stages.length === 0) return;
+    const status = STAGE_ORDER.find((s) => stages.includes(s))!;
+    if (stages.every((s) => s === status)) tx.update(orderItems).set({ stage: null }).where(eq(orderItems.orderId, orderId)).run();
+    tx.update(orders).set({ status, updatedAt: at }).where(eq(orders.id, orderId)).run();
+  }
+
+  /** true once any payment was tried on the order (directly or through a bill that covers it). */
+  function hasPaymentAttempt(tx: Pick<DB, 'select'>, orderId: number): boolean {
+    const own = tx.select({ id: payments.id }).from(payments).where(eq(payments.orderId, orderId)).get();
+    const viaBill = tx
+      .select({ id: payments.id })
+      .from(payments)
+      .innerJoin(billOrders, eq(billOrders.billId, payments.billId))
+      .where(eq(billOrders.orderId, orderId))
+      .get();
+    return !!own || !!viaBill;
+  }
+
+  /**
+   * The packing order the cashier wants to add items to. It stays one order with one bill, even after the kitchen
+   * has started it: the new dishes bring it back to "New", and the kitchen sees which ones are new.
+   */
+  function findAddOnTarget(tx: Pick<DB, 'select'>, orderId: number): OrderDTO {
+    const o = findById(orderId);
+    if (!o) throw notFound(`Order ${orderId} not found`);
+    if (o.orderType !== 'TAKEAWAY') throw new AppError(400, 'VALIDATION_ERROR', 'Items can only be added this way to a packing order');
+    if (o.status === 'CANCELLED') throw new AppError(409, 'ORDER_CANCELLED', `Order #${o.orderNumber} was cancelled. Make a new order.`);
+    if (o.paymentStatus !== 'UNPAID' || hasPaymentAttempt(tx, o.id)) {
+      throw new AppError(409, 'ORDER_HAS_PAYMENT', `Order #${o.orderNumber} already has a payment on it. Make a new order for the extra items.`);
+    }
+    return o;
   }
 
   /** A new ticket on a table makes any bill already made for its unpaid tickets out of date: drop it, checkout makes a fresh one. */
@@ -338,6 +385,19 @@ export function createOrderService(db: DB, events: EventBus, now: () => Date = (
           .where(eq(orders.id, id))
           .get();
         if (!row) throw notFound(`Order ${id} not found`);
+
+        // Dishes at different stages: the step applies only to the dishes that are ready for it.
+        const lines = tx.select({ id: orderItems.id, stage: orderItems.stage }).from(orderItems).where(cookedLines(id)).all();
+        if (row.status !== 'CANCELLED' && lines.some((l) => l.stage)) {
+          const movable = lines.filter((l) => l.stage && STATUS_TRANSITIONS[l.stage].includes(to)).map((l) => l.id);
+          if (movable.length > 0) {
+            tx.update(orderItems).set({ stage: to as KitchenStage, kitchenDone: true }).where(inArray(orderItems.id, movable)).run();
+            settleStages(tx, id, now());
+            return true;
+          }
+          if (row.status === to || lines.some((l) => l.stage === to)) return false;
+        }
+
         if (row.status === to) return false; // repeated request: nothing to do
 
         if (row.status === 'CANCELLED') {
@@ -386,6 +446,9 @@ export function createOrderService(db: DB, events: EventBus, now: () => Date = (
         if (order.status !== 'NEW') {
           throw new AppError(409, 'ORDER_STARTED', `Order #${order.orderNumber} is already ${order.status === 'COMPLETED' ? 'served' : 'being prepared'}, so it can no longer be cancelled.`);
         }
+        if (kitchenLines(order).some((i) => i.sentToKitchen)) {
+          throw new AppError(409, 'ORDER_STARTED', `The kitchen has already taken part of order #${order.orderNumber}, so it can no longer be cancelled.`);
+        }
         if (order.paymentStatus !== 'UNPAID' && order.paymentStatus !== 'FAILED') {
           throw new AppError(409, 'ORDER_HAS_PAYMENT', 'This order has a payment on it. Refund it from checkout instead of cancelling.');
         }
@@ -422,18 +485,7 @@ export function createOrderService(db: DB, events: EventBus, now: () => Date = (
         if (order.items.some((i) => i.sentToKitchen)) {
           throw new AppError(409, 'ORDER_LOCKED', 'The kitchen has already taken part of this order, so its items can no longer be changed. Cancel it or add a new order.');
         }
-        const hasPaymentRows = tx
-          .select({ id: payments.id })
-          .from(payments)
-          .where(eq(payments.orderId, id))
-          .get();
-        const billPayment = tx
-          .select({ id: payments.id })
-          .from(payments)
-          .innerJoin(billOrders, eq(billOrders.billId, payments.billId))
-          .where(eq(billOrders.orderId, id))
-          .get();
-        if (order.paymentStatus !== 'UNPAID' || hasPaymentRows || billPayment) {
+        if (order.paymentStatus !== 'UNPAID' || hasPaymentAttempt(tx, id)) {
           throw new AppError(409, 'ORDER_HAS_PAYMENT', 'This order already has a payment attempt, so its items cannot be changed. Cancel it and enter a new order.');
         }
         dropOpenBills(tx, id);
@@ -467,7 +519,7 @@ export function createOrderService(db: DB, events: EventBus, now: () => Date = (
 
       // better-sqlite3 transactions are synchronous, so nothing else can write between
       // reading the last order number and inserting the new one.
-      const { orderId, merged } = db.transaction((tx) => {
+      const { orderId, merged, addedToCook } = db.transaction((tx) => {
         const lines = resolveLines(tx, quantities);
 
         const createdAt = now();
@@ -492,17 +544,23 @@ export function createOrderService(db: DB, events: EventBus, now: () => Date = (
             if (!table.isActive) {
               throw new AppError(400, 'TABLE_INACTIVE', `Table "${table.name}" is inactive`);
             }
+            if (table.partyHostId !== null && table.partyHostId !== table.id) {
+              throw new AppError(409, 'TABLE_IN_PARTY', `Table "${table.name}" is part of a party booking. Add the order to the ${table.area} party instead.`);
+            }
             tableId = table.id;
-            tableNumber = table.name;
+            tableNumber = table.partyHostId === table.id ? (table.area ?? table.name) : table.name;
           } else if (input.tableNumber) {
             const table = tx
               .select()
               .from(diningTables)
               .where(and(sql`lower(${diningTables.name}) = lower(${input.tableNumber})`, eq(diningTables.isActive, true)))
               .get();
+            if (table && table.partyHostId !== null && table.partyHostId !== table.id) {
+              throw new AppError(409, 'TABLE_IN_PARTY', `Table "${table.name}" is part of a party booking. Add the order to the ${table.area} party instead.`);
+            }
             if (table) {
               tableId = table.id;
-              tableNumber = table.name;
+              tableNumber = table.partyHostId === table.id ? (table.area ?? table.name) : table.name;
             } else {
               tableNumber = input.tableNumber;
             }
@@ -518,10 +576,19 @@ export function createOrderService(db: DB, events: EventBus, now: () => Date = (
         // table and bill, and go through the kitchen on their own.
         // An order of only ready-made items (cold drinks, cakes...) never goes to the kitchen: it is created as served.
         const allReady = lines.every((l) => l.noKitchen);
-        const target = tableId !== null && !allReady ? findMergeTarget(tx, tableId) : undefined;
+        const target = input.addToOrderId
+          ? findAddOnTarget(tx, input.addToOrderId)
+          : tableId !== null && !allReady
+            ? findMergeTarget(tx, tableId)
+            : undefined;
         if (target) {
           dropOpenBills(tx, target.id);
+          // Dishes already on the order stay at their stage; only the new ones start at "New".
+          if (!allReady) {
+            tx.update(orderItems).set({ stage: target.status as KitchenStage }).where(and(cookedLines(target.id), isNull(orderItems.stage))).run();
+          }
           for (const line of lines) {
+            const stage = line.noKitchen ? null : ('NEW' as const);
             const open = tx
               .select()
               .from(orderItems)
@@ -534,14 +601,15 @@ export function createOrderService(db: DB, events: EventBus, now: () => Date = (
               }
               tx.update(orderItems).set({ quantity, lineTotalPaise: lineTotalPaise(open.unitPricePaise, quantity) }).where(eq(orderItems.id, open.id)).run();
             } else {
-              tx.insert(orderItems).values({ ...line, orderId: target.id, createdAt }).run();
+              tx.insert(orderItems).values({ ...line, stage, orderId: target.id, createdAt }).run();
             }
           }
           const all = tx.select({ total: orderItems.lineTotalPaise }).from(orderItems).where(eq(orderItems.orderId, target.id)).all();
           const note = [target.notes, input.notes].filter(Boolean).join(' | ').slice(0, 500) || null;
           tx.update(orders)
             .set({
-              status: 'NEW',
+              // Only dishes to cook bring the order back to the kitchen; ready-made add-ons leave it where it is.
+              ...(allReady ? {} : { status: 'NEW' as const }),
               notes: note,
               ...(input.customerName ? { customerName: input.customerName } : {}),
               ...(input.customerPhone ? { customerPhone: input.customerPhone } : {}),
@@ -550,8 +618,9 @@ export function createOrderService(db: DB, events: EventBus, now: () => Date = (
             })
             .where(eq(orders.id, target.id))
             .run();
+          if (!allReady) settleStages(tx, target.id, createdAt);
           tx.insert(mergedRequests).values({ clientRequestId: input.clientRequestId, orderId: target.id, createdAt }).run();
-          return { orderId: target.id, merged: true };
+          return { orderId: target.id, merged: true, addedToCook: !allReady };
         }
         if (tableId !== null) dropOpenTableBills(tx, tableId);
 
@@ -577,12 +646,12 @@ export function createOrderService(db: DB, events: EventBus, now: () => Date = (
         tx.insert(orderItems)
           .values(lines.map((l) => ({ ...l, orderId: order.id, createdAt })))
           .run();
-        return { orderId: order.id, merged: false };
+        return { orderId: order.id, merged: false, addedToCook: !allReady };
       });
 
       const order = findById(orderId)!;
       events.emit(merged ? 'order.updated' : 'order.created', order);
-      if (needsKitchen(order)) events.emit('order.alert', { kind: merged ? 'ITEMS_ADDED' : 'NEW_ORDER', order });
+      if (addedToCook) events.emit('order.alert', { kind: merged ? 'ITEMS_ADDED' : 'NEW_ORDER', order });
       return { order, duplicate: false, merged };
     },
   };

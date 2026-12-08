@@ -80,6 +80,8 @@ function Ticket({
   const waited = minutesSince(order.createdAt, now);
   const slow = order.status !== 'READY' && waited >= SLOW_MINUTES;
   const justIn = order.status === 'NEW' && waited < JUST_IN_MINUTES;
+  // Part of an order whose other dishes are at another stage (added after cooking began).
+  const part = (order as KitchenOrder & { part?: boolean }).part === true;
   const hasAdded = order.items.some((i) => i.sent) && order.items.some((i) => !i.sent);
 
   return (
@@ -128,6 +130,11 @@ function Ticket({
       {dineIn && order.items.some((i) => i.packed) && (
         <p className="mt-3 inline-flex items-center gap-1.5 rounded-control bg-accent-tint px-2.5 py-1 text-xs font-bold text-accent">
           <Package size={13} aria-hidden /> Some dishes are to be packed to take away
+        </p>
+      )}
+      {part && order.status === 'NEW' && (
+        <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-accent px-2.5 py-1 text-xs font-bold text-white">
+          <PlusCircle size={13} aria-hidden /> Added to an order already in the kitchen
         </p>
       )}
       {hasAdded && (
